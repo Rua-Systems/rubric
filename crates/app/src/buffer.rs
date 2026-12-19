@@ -1,5 +1,7 @@
 //! One open file (or an untitled text) and its editor.
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hasher as _};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,13 +17,19 @@ use rubric_core::config::EditorConfig;
 use rubric_core::document::{DiskState, Indentation, detect_indentation};
 use rubric_core::language::{self, Language};
 use rubric_core::location::Location;
+use rubric_core::lsp::{Encoding, LineIndex};
 use rubric_core::recovery;
 use rubric_core::text::TextFormat;
+
+use crate::tools::BufferTools;
 
 /// How long the text must rest before it is copied to the recovery folder.
 const RECOVERY_DELAY: Duration = Duration::from_millis(1500);
 /// Bytes on each side of the cursor searched for a matching bracket.
 const BRACKET_WINDOW: usize = 20_000;
+/// Edits are sent to language servers after the text rests this long (or
+/// at once, before a request).
+const SYNC_DELAY: Duration = Duration::from_millis(150);
 
 pub enum BufferEvent {
 	/// The text or the dirty state changed.
@@ -51,6 +59,11 @@ pub struct Buffer {
 	recovery_task: Option<Task<()>>,
 	brackets: RangeDecorationCollection,
 	last_cursor: Option<usize>,
+	/// Language servers, snippets and AI completion for this buffer.
+	pub tools: Rc<BufferTools>,
+	sync_task: Option<Task<()>>,
+	/// Diagnostics by language server, as the server sent them.
+	diagnostics: BTreeMap<String, (Encoding, Vec<lsp_types::Diagnostic>)>,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -94,6 +107,9 @@ impl Buffer {
 		});
 		let read_only = init.read_only.is_some();
 		let text = init.text;
+		let version = BufferVersion::new();
+		let tools = BufferTools::new(version.clone());
+		tools.set_file(init.location.clone(), language);
 		let editor = cx.new(|cx| {
 			let mut state = EditorState::new(window, cx)
 				.language(language.id)
@@ -111,6 +127,10 @@ impl Buffer {
 				})
 				.default_value(text);
 			state.set_readonly(read_only, cx);
+			let lsp = state.lsp_mut();
+			lsp.completion_provider = Some(tools.clone());
+			lsp.hover_provider = Some(tools.clone());
+			lsp.definition_provider = Some(tools.clone());
 			state
 		});
 		let brackets = editor.update(cx, |state, cx| {
@@ -138,7 +158,7 @@ impl Buffer {
 			read_only: init.read_only,
 			disk: init.disk,
 			indentation,
-			version: BufferVersion::new(),
+			version,
 			dirty: false,
 			saved_len,
 			saved_hash,
@@ -146,6 +166,9 @@ impl Buffer {
 			recovery_task: None,
 			brackets,
 			last_cursor: None,
+			tools,
+			sync_task: None,
+			diagnostics: BTreeMap::new(),
 			_subscriptions: subscriptions,
 		};
 		if init.restored {
@@ -183,6 +206,7 @@ impl Buffer {
 		self.dirty = !clean;
 		self.last_cursor = None;
 		self.update_brackets(cx);
+		self.schedule_sync(cx);
 		if self.dirty {
 			self.schedule_recovery(cx);
 		} else {
@@ -228,6 +252,86 @@ impl Buffer {
 		self.brackets.set(decorations, cx);
 	}
 
+	fn schedule_sync(&mut self, cx: &mut Context<Self>) {
+		if self.tools.servers().is_empty() {
+			return;
+		}
+		self.sync_task = Some(cx.spawn(async move |this, cx| {
+			cx.background_executor().timer(SYNC_DELAY).await;
+			this.update(cx, |this, cx| {
+				let text = this.editor.read(cx).text().clone();
+				this.tools.sync(&text);
+			})
+			.ok();
+		}));
+	}
+
+	/// Replaces the diagnostics of one language server.
+	pub fn set_diagnostics(
+		&mut self,
+		server: &str,
+		encoding: Encoding,
+		diagnostics: Vec<lsp_types::Diagnostic>,
+		cx: &mut Context<Self>,
+	) {
+		if diagnostics.is_empty() {
+			self.diagnostics.remove(server);
+		} else {
+			self.diagnostics
+				.insert(server.to_string(), (encoding, diagnostics));
+		}
+		self.apply_diagnostics(cx);
+	}
+
+	/// Draws the stored diagnostics, converted to the editor's positions.
+	fn apply_diagnostics(&mut self, cx: &mut Context<Self>) {
+		let text = self.editor.read(cx).text().to_string();
+		let index = LineIndex::new(&text);
+		let mut converted = Vec::new();
+		for (encoding, diagnostics) in self.diagnostics.values() {
+			for diagnostic in diagnostics {
+				let mut diagnostic = diagnostic.clone();
+				diagnostic.range = lsp_types::Range::new(
+					index.to_chars(diagnostic.range.start, *encoding),
+					index.to_chars(diagnostic.range.end, *encoding),
+				);
+				converted.push(diagnostic);
+			}
+		}
+		self.editor.update(cx, |state, cx| {
+			if let Some(set) = state.diagnostics_mut() {
+				set.clear();
+				set.extend(converted);
+			}
+			cx.notify();
+		});
+		cx.notify();
+	}
+
+	/// Errors and warnings, for the status bar.
+	pub fn diagnostic_counts(&self) -> (usize, usize) {
+		let mut errors = 0;
+		let mut warnings = 0;
+		for (_, diagnostics) in self.diagnostics.values() {
+			for diagnostic in diagnostics {
+				match diagnostic.severity {
+					Some(lsp_types::DiagnosticSeverity::ERROR) | None => errors += 1,
+					Some(lsp_types::DiagnosticSeverity::WARNING) => warnings += 1,
+					_ => {}
+				}
+			}
+		}
+		(errors, warnings)
+	}
+
+	/// Drops every diagnostic (the buffer left its servers).
+	pub fn clear_diagnostics(&mut self, cx: &mut Context<Self>) {
+		if !self.diagnostics.is_empty() {
+			self.diagnostics.clear();
+			self.apply_diagnostics(cx);
+		}
+	}
+
 	fn schedule_recovery(&mut self, cx: &mut Context<Self>) {
 		if self.recovery.is_none() {
 			return;
@@ -269,6 +373,9 @@ impl Buffer {
 		if let Some(session) = &self.recovery {
 			session.remove(&self.recovery_key());
 		}
+		let text = self.editor.read(cx).text().clone();
+		self.tools.sync(&text);
+		self.tools.saved();
 		cx.emit(BufferEvent::Edited);
 		cx.notify();
 	}
@@ -282,6 +389,9 @@ impl Buffer {
 			self.editor
 				.update(cx, |state, cx| state.set_highlighter(language.id, cx));
 		}
+		self.tools.set_file(Some(location.clone()), language);
+		self.diagnostics.clear();
+		self.apply_diagnostics(cx);
 		self.location = Some(location);
 		cx.emit(BufferEvent::Edited);
 		cx.notify();
@@ -312,6 +422,8 @@ impl Buffer {
 
 	/// Drops the unsaved copy in the recovery folder (the buffer is closing).
 	pub fn forget_recovery(&mut self) {
+		self.tools.detach();
+		self.sync_task = None;
 		self.recovery_task = None;
 		if let Some(session) = &self.recovery {
 			session.remove(&self.recovery_key());

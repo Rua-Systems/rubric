@@ -1,0 +1,52 @@
+# Built-in profile: SvelteKit. A folder with svelte.config.js or .ts.
+name = "SvelteKit"
+
+[detect]
+files = ["svelte.config.js", "svelte.config.ts"]
+
+[lsp.svelte]
+command = ["svelteserver", "--stdio"]
+languages = ["svelte"]
+install = "npm install --save-dev svelte-language-server"
+
+[lsp.typescript]
+command = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "javascript"]
+install = "npm install --save-dev typescript-language-server typescript"
+
+[formatter]
+command = ["prettier", "--stdin-filepath", "{file}"]
+languages = ["svelte", "typescript", "javascript", "html", "css", "json", "markdown", "yaml"]
+
+[[commands]]
+name = "npm run dev"
+command = ["npm", "run", "dev"]
+
+[[commands]]
+name = "npm run build"
+command = ["npm", "run", "build"]
+
+[[commands]]
+name = "npm run check"
+command = ["npm", "run", "check"]
+
+[[snippets]]
+prefix = "load"
+description = "SvelteKit load function"
+languages = ["typescript", "javascript"]
+body = """
+export async function load({ ${1:params} }) {
+	$0
+	return {};
+}
+"""
+
+[[snippets]]
+prefix = "script"
+description = "Svelte script block with TypeScript"
+languages = ["svelte"]
+body = """
+<script lang="ts">
+	$0
+</script>
+"""

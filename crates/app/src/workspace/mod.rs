@@ -1,4 +1,5 @@
 //! The window's root view: sidebar, tabs, editor, panels and status bar.
+mod language;
 mod ssh;
 
 use std::collections::HashMap;
@@ -46,6 +47,9 @@ const NOTICE_TIME: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug, Default)]
 pub struct Startup {
 	pub path: Option<PathBuf>,
+	/// The config folder: user profiles and trusted folders live here.
+	/// `None` keeps trust in memory and reads no user profiles (tests).
+	pub data_dir: Option<PathBuf>,
 }
 
 pub struct Workspace {
@@ -75,6 +79,8 @@ pub struct Workspace {
 	prompter: Arc<UiPrompter>,
 	/// A host being connected to, for the status bar.
 	connecting: Option<String>,
+	/// Profiles, trust, language servers and the output panel.
+	tools: language::Tools,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -137,6 +143,8 @@ impl Workspace {
 		})
 		.detach();
 
+		let (tools, lsp_events) = language::Tools::new(startup.data_dir.clone(), window, cx);
+
 		let focus = cx.focus_handle();
 		// Key bindings need a focused element in the window.
 		focus.focus(window, cx);
@@ -165,8 +173,10 @@ impl Workspace {
 			remote: HashMap::new(),
 			prompter: Arc::new(prompter),
 			connecting: None,
+			tools,
 			_subscriptions: subscriptions,
 		};
+		this.start_tools(lsp_events, window, cx);
 		this.sidebar_visible = this.config.editor.show_sidebar;
 		if let Some(path) = startup.path {
 			this.open_path(path, window, cx);
@@ -240,6 +250,7 @@ impl Workspace {
 			self.sidebar_visible = true;
 		}
 		self.update_title(window, cx);
+		self.reload_profiles(window, cx);
 		cx.notify();
 	}
 
@@ -338,6 +349,8 @@ impl Workspace {
 			cx.notify();
 		});
 		self.buffer_subscriptions.insert(id, subscription);
+		self.install_show_document(&buffer, cx);
+		self.refresh_tools(buffer.clone(), window, cx);
 		let index = match self.active {
 			Some(active) => active + 1,
 			None => self.buffers.len(),
@@ -489,6 +502,7 @@ impl Workspace {
 			buffer.id
 		});
 		self.buffer_subscriptions.remove(&id);
+		self.tools.buffers.remove(&id);
 		if self.buffers.is_empty() {
 			self.active = None;
 			self.find_bar.update(cx, |bar, cx| bar.set_target(None, cx));
@@ -807,6 +821,29 @@ impl Workspace {
 	}
 
 	fn after_save(&mut self, location: &Location, window: &mut Window, cx: &mut Context<Self>) {
+		// Files that decide profiles: detect again.
+		let name = location.file_name().unwrap_or_default();
+		let in_profiles = location
+			.parent()
+			.and_then(|parent| {
+				parent
+					.file_name()
+					.map(|dir| dir == rubric_core::profile::PROJECT_DIR)
+			})
+			.unwrap_or(false);
+		if in_profiles
+			|| matches!(
+				name,
+				"package.json" | "angular.json" | "svelte.config.js" | "svelte.config.ts"
+			) {
+			self.reload_profiles(window, cx);
+		} else if let Some(buffer) = self
+			.find_buffer(location, cx)
+			.and_then(|index| self.buffers.get(index).cloned())
+		{
+			// Save As can change the file's language.
+			self.refresh_tools(buffer, window, cx);
+		}
 		if location.host().is_local()
 			&& config::config_path()
 				.is_some_and(|path| path.as_path() == Path::new(location.path()))
@@ -925,8 +962,9 @@ impl Workspace {
 		false
 	}
 
-	fn finish(&mut self, _cx: &mut Context<Self>) {
+	fn finish(&mut self, cx: &mut Context<Self>) {
 		self.closing = true;
+		self.stop_tools(cx);
 		self.close_connections();
 		if let Some(session) = &self.recovery {
 			session.clear();
@@ -1119,7 +1157,7 @@ impl Workspace {
 		);
 	}
 
-	fn reload_config(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+	fn reload_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(path) = config::config_path() else {
 			return;
 		};
@@ -1129,6 +1167,8 @@ impl Workspace {
 		if self.config_error.is_none() {
 			self.show_notice("Config reloaded.", false, cx);
 		}
+		// Language servers and profile overrides may have changed.
+		self.reload_profiles(window, cx);
 		cx.notify();
 	}
 
@@ -1266,6 +1306,7 @@ impl Workspace {
 			.active_buffer()
 			.map(|buffer| buffer.read(cx).editor.read(cx).selected_value().to_string());
 		self.search_visible = true;
+		self.tools.output_visible = false;
 		self.search
 			.update(cx, |search, cx| search.focus(selected, window, cx));
 		cx.notify();
@@ -1352,7 +1393,9 @@ impl Workspace {
 				window.dispatch_action(action, cx);
 			}
 		};
-		let picker = cx.new(|cx| Picker::commands(palette_entries(), on_pick, window, cx));
+		let mut entries = palette_entries();
+		entries.extend(self.profile_palette_entries(cx));
+		let picker = cx.new(|cx| Picker::commands(entries, on_pick, window, cx));
 		Self::open_picker(picker, window, cx);
 	}
 
@@ -1399,6 +1442,7 @@ impl Workspace {
 						buffer.update(cx, |buffer, cx| buffer.set_location(moved, cx));
 					}
 				}
+				self.refresh_all_tools(window, cx);
 				self.update_title(window, cx);
 			}
 			TreeEvent::Deleted(location) => {
@@ -1541,6 +1585,40 @@ impl Workspace {
 
 	fn on_reconnect_host(&mut self, _: &ReconnectHost, _: &mut Window, cx: &mut Context<Self>) {
 		self.reconnect(cx);
+	}
+
+	fn on_format_document(
+		&mut self,
+		_: &FormatDocument,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		self.format_document(window, cx);
+	}
+
+	fn on_trust_folder(&mut self, _: &TrustFolder, window: &mut Window, cx: &mut Context<Self>) {
+		self.prompt_trust(None, window, cx);
+	}
+
+	fn on_toggle_output(&mut self, _: &ToggleOutput, _: &mut Window, cx: &mut Context<Self>) {
+		self.tools.output_visible = !self.tools.output_visible;
+		if self.tools.output_visible {
+			self.search_visible = false;
+		}
+		cx.notify();
+	}
+
+	fn on_stop_command(&mut self, _: &StopCommand, _: &mut Window, cx: &mut Context<Self>) {
+		self.stop_command(cx);
+	}
+
+	fn on_run_profile_command(
+		&mut self,
+		action: &RunProfileCommand,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		self.run_profile_command(&action.name, window, cx);
 	}
 
 	fn on_reveal(&mut self, _: &RevealActiveFile, _: &mut Window, cx: &mut Context<Self>) {
@@ -1718,7 +1796,28 @@ impl Workspace {
 			.border_t_1()
 			.border_color(theme.status_bar_border)
 			.child(item(connection).when(connection_problem, |this| this.text_color(theme.warning)))
-			.child(item("No profile".into()))
+			.child({
+				let (label, untrusted): (SharedString, bool) = match self.active_profile(cx) {
+					Some(profile) if profile.trusted() || profile.lines.is_empty() => {
+						(profile.active.profile.name().to_string().into(), false)
+					}
+					Some(profile) => (
+						format!("{} (not trusted)", profile.active.profile.name()).into(),
+						true,
+					),
+					None => ("No profile".into(), false),
+				};
+				div()
+					.id("profile-status")
+					.px_2()
+					.child(label)
+					.when(untrusted, |this| {
+						this.cursor_pointer().text_color(theme.warning).on_click(
+							cx.listener(|this, _, window, cx| this.prompt_trust(None, window, cx)),
+						)
+					})
+			})
+			.children(self.server_summary(cx).map(item))
 			.children(self.config_error.as_ref().map(|error| {
 				let text: SharedString = match error.line {
 					Some(line) => format!("Config error, line {line}: {}", error.message),
@@ -1804,6 +1903,11 @@ impl Render for Workspace {
 			.on_action(cx.listener(Self::on_reveal))
 			.on_action(cx.listener(Self::on_connect_to_host))
 			.on_action(cx.listener(Self::on_reconnect_host))
+			.on_action(cx.listener(Self::on_format_document))
+			.on_action(cx.listener(Self::on_trust_folder))
+			.on_action(cx.listener(Self::on_toggle_output))
+			.on_action(cx.listener(Self::on_stop_command))
+			.on_action(cx.listener(Self::on_run_profile_command))
 			.on_action(cx.listener(|this, _: &QuickOpen, window, cx| this.quick_open(window, cx)))
 			.on_action(
 				cx.listener(|this, _: &CommandPalette, window, cx| {
@@ -1929,6 +2033,16 @@ impl Render for Workspace {
 										.border_t_1()
 										.border_color(cx.theme().border)
 										.child(self.search.clone()),
+								)
+							})
+							.when(self.tools.output_visible, |this| {
+								this.child(
+									div()
+										.h(px(SEARCH_PANEL_HEIGHT))
+										.flex_none()
+										.border_t_1()
+										.border_color(cx.theme().border)
+										.child(self.tools.output.clone()),
 								)
 							}),
 					),

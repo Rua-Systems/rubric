@@ -1,0 +1,50 @@
+# Built-in profile: React. A package.json that depends on react.
+name = "React"
+
+[detect]
+dependencies = ["react"]
+
+[lsp.typescript]
+command = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "tsx", "javascript"]
+install = "npm install --save-dev typescript-language-server typescript"
+
+[formatter]
+command = ["prettier", "--stdin-filepath", "{file}"]
+languages = ["typescript", "tsx", "javascript", "html", "css", "json", "markdown", "yaml"]
+
+[[commands]]
+name = "npm run dev"
+command = ["npm", "run", "dev"]
+
+[[commands]]
+name = "npm start"
+command = ["npm", "start"]
+
+[[commands]]
+name = "npm run build"
+command = ["npm", "run", "build"]
+
+[[commands]]
+name = "npm test"
+command = ["npm", "test"]
+
+[[snippets]]
+prefix = "rfc"
+description = "React function component"
+languages = ["tsx", "javascript"]
+body = """
+export function ${1:Name}() {
+	return (
+		<div>
+			$0
+		</div>
+	);
+}
+"""
+
+[[snippets]]
+prefix = "usestate"
+description = "useState hook"
+languages = ["tsx", "javascript", "typescript"]
+body = "const [${1:value}, set${2:Value}] = useState(${3});"

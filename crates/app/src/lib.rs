@@ -5,11 +5,13 @@ pub mod actions;
 pub mod buffer;
 pub mod file_tree;
 pub mod find_bar;
+pub mod output;
 pub mod picker;
 pub mod project_search;
 pub mod prompts;
 pub mod remote;
 pub mod theme;
+pub mod tools;
 pub mod workspace;
 
 /// Installs the theme, key bindings and menus.

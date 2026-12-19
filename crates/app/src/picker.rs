@@ -207,21 +207,23 @@ fn file_row(relative: &str) -> CommandItem {
 }
 
 fn command_row(entry: &PaletteEntry) -> CommandItem {
-	let label: SharedString = entry.label.into();
+	let label: SharedString = entry.label.clone();
 	let keys: SharedString = entry.keys.into();
-	CommandItem::new().label(entry.label).child(move |_, cx| {
-		h_flex()
-			.w_full()
-			.justify_between()
-			.gap_4()
-			.child(label.clone())
-			.child(
-				div()
-					.text_xs()
-					.text_color(cx.theme().muted_foreground)
-					.child(keys.clone()),
-			)
-	})
+	CommandItem::new()
+		.label(entry.label.clone())
+		.child(move |_, cx| {
+			h_flex()
+				.w_full()
+				.justify_between()
+				.gap_4()
+				.child(label.clone())
+				.child(
+					div()
+						.text_xs()
+						.text_color(cx.theme().muted_foreground)
+						.child(keys.clone()),
+				)
+		})
 }
 
 impl Render for Picker {

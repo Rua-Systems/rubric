@@ -19,7 +19,10 @@ fn usage() -> String {
 fn main() {
 	env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
-	let mut startup = Startup::default();
+	let mut startup = Startup {
+		data_dir: config::config_dir(),
+		..Startup::default()
+	};
 	for arg in std::env::args_os().skip(1) {
 		match arg.to_str() {
 			Some("-h" | "--help") => {

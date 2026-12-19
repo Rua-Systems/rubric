@@ -35,3 +35,13 @@ The tests drive the same views in headless windows.
 - [ ] Pull the network cable or turn off Wi-Fi while a remote file is open: the status bar shows "reconnecting", the edits stay, and saving after the network returns works (or asks, if the file changed on the server).
 - [ ] An unknown host key dialog shows the same SHA256 fingerprint as `ssh-keygen -lf` on the server.
 
+## Language servers and profiles
+
+- [ ] Open `crates/core/tests/fixtures/stacks` with Rubric. Open a file in each of the four folders and watch the profile name in the status bar change with the tab, without the layout moving.
+- [ ] Click "Angular (not trusted)" in the status bar: the prompt lists the exact commands. Trust it, then check that typing in `app.component.ts` shows completions, hovering shows types and Ctrl+click goes to definitions (needs the servers installed in the project, or on `PATH`).
+- [ ] Run "Angular: ng serve" from the palette in a real Angular project, then press Stop: the dev server and its children end (check Task Manager).
+- [ ] Format a file with Shift+Alt+F, once with prettier in a trusted folder and once with a language server only.
+- [ ] Go to definition into another file opens it at the right line, including after emoji or Turkish letters earlier on the line.
+- [ ] A language server on a remote host (over SSH) starts on the remote machine and shows diagnostics.
+- [ ] Quit Rubric while servers run: no `node` processes stay behind.
+

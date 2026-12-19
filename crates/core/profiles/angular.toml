@@ -1,0 +1,61 @@
+# Built-in profile: Angular. A folder with angular.json.
+name = "Angular"
+
+[detect]
+files = ["angular.json"]
+
+[lsp.typescript]
+command = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "tsx", "javascript"]
+install = "npm install --save-dev typescript-language-server typescript"
+
+[lsp.angular]
+command = ["ngserver", "--stdio", "--tsProbeLocations", ".", "--ngProbeLocations", "."]
+languages = ["html", "typescript"]
+install = "npm install --save-dev @angular/language-server"
+
+[formatter]
+command = ["prettier", "--stdin-filepath", "{file}"]
+languages = ["typescript", "javascript", "html", "css", "json", "markdown", "yaml"]
+
+[[commands]]
+name = "ng serve"
+command = ["ng", "serve"]
+
+[[commands]]
+name = "ng build"
+command = ["ng", "build"]
+
+[[commands]]
+name = "ng test"
+command = ["ng", "test", "--watch=false"]
+
+[[snippets]]
+prefix = "ngcomponent"
+description = "Angular standalone component"
+languages = ["typescript"]
+body = """
+import { Component } from '@angular/core';
+
+@Component({
+	selector: 'app-${1:name}',
+	standalone: true,
+	template: `${2}`,
+})
+export class ${3:Name}Component {
+	$0
+}
+"""
+
+[[snippets]]
+prefix = "ngservice"
+description = "Angular injectable service"
+languages = ["typescript"]
+body = """
+import { Injectable } from '@angular/core';
+
+@Injectable({ providedIn: 'root' })
+export class ${1:Name}Service {
+	$0
+}
+"""

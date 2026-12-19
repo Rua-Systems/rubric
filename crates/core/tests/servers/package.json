@@ -1,0 +1,12 @@
+{
+	"name": "rubric-test-language-servers",
+	"private": true,
+	"description": "Real language servers for Rubric's profile tests. Installed here, never globally: npm ci",
+	"devDependencies": {
+		"@angular/language-server": "22.3.4",
+		"@angular/language-service": "22.3.4",
+		"svelte-language-server": "0.19.2",
+		"typescript": "6.0.3",
+		"typescript-language-server": "6.1.0"
+	}
+}

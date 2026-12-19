@@ -1,7 +1,8 @@
 //! Commands, key bindings and the menu bar.
 use gpui_kit::component::GlobalState;
 use gpui_kit::component::input::{Redo, Undo};
-use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OwnedMenu, actions};
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OwnedMenu, SharedString, actions};
+use serde::Deserialize;
 
 actions!(
 	rubric,
@@ -32,9 +33,20 @@ actions!(
 		RefreshTree,
 		ConnectToHost,
 		ReconnectHost,
+		FormatDocument,
+		TrustFolder,
+		ToggleOutput,
+		StopCommand,
 		Quit,
 	]
 );
+
+/// Runs a named command of the active file's profile.
+#[derive(Clone, Action, PartialEq, Eq, Deserialize)]
+#[action(namespace = rubric, no_json)]
+pub struct RunProfileCommand {
+	pub name: String,
+}
 
 /// The key context of the workspace view.
 pub const WORKSPACE: &str = "Workspace";
@@ -67,22 +79,23 @@ pub fn bind_keys(cx: &mut App) {
 		KeyBinding::new("ctrl-g", GoToLine, workspace),
 		KeyBinding::new("ctrl-space", ShowCompletions, workspace),
 		KeyBinding::new("ctrl-,", OpenConfig, workspace),
+		KeyBinding::new("shift-alt-f", FormatDocument, workspace),
 		KeyBinding::new("ctrl-shift-z", Redo, Some("Input")),
 	]);
 }
 
 /// A command for the palette.
 pub struct PaletteEntry {
-	pub label: &'static str,
+	pub label: SharedString,
 	pub action: Box<dyn Action>,
 	/// The shortcut, as shown.
 	pub keys: &'static str,
 }
 
-fn entry(label: &'static str, action: impl Action) -> PaletteEntry {
+pub fn entry(label: impl Into<SharedString>, action: impl Action) -> PaletteEntry {
 	let keys = shortcut(&action);
 	PaletteEntry {
-		label,
+		label: label.into(),
 		action: Box::new(action),
 		keys,
 	}
@@ -116,6 +129,7 @@ fn shortcut(action: &dyn Action) -> &'static str {
 		GoToLine => "Ctrl+G",
 		ShowCompletions => "Ctrl+Space",
 		OpenConfig => "Ctrl+,",
+		FormatDocument => "Shift+Alt+F",
 		Undo => "Ctrl+Z",
 		Redo => "Ctrl+Y",
 	);
@@ -143,12 +157,16 @@ pub fn palette_entries() -> Vec<PaletteEntry> {
 		entry("Find: Replace in File", ReplaceInFile),
 		entry("Find: Find in Project", FindInProject),
 		entry("Edit: Toggle Comment", ToggleComment),
+		entry("Edit: Format Document", FormatDocument),
 		entry("Edit: Show Completions", ShowCompletions),
 		entry("Edit: Undo", Undo),
 		entry("Edit: Redo", Redo),
 		entry("View: Toggle Sidebar", ToggleSidebar),
 		entry("View: Reveal Active File in Sidebar", RevealActiveFile),
 		entry("View: Refresh File Tree", RefreshTree),
+		entry("View: Toggle Output", ToggleOutput),
+		entry("Profile: Trust This Folder...", TrustFolder),
+		entry("Profile: Stop Command", StopCommand),
 		entry("Preferences: Open Config File", OpenConfig),
 		entry("Quit", Quit),
 	]

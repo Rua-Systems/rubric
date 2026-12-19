@@ -13,6 +13,7 @@ encoding_rs = "0.8.44"
 globset = "0.4.22"
 ignore = "0.4.35"
 log = "0.4.35"
+lsp-types.workspace = true
 parking_lot = "0.12.5"
 regex = "1.13.2"
 russh.workspace = true

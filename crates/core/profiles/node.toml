@@ -1,0 +1,42 @@
+# Built-in profile: Node.js. A package.json, when no other profile matches.
+name = "Node.js"
+
+[detect]
+package_json = true
+
+[lsp.typescript]
+command = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "javascript"]
+install = "npm install --save-dev typescript-language-server typescript"
+
+[formatter]
+command = ["prettier", "--stdin-filepath", "{file}"]
+languages = ["typescript", "javascript", "json", "markdown", "yaml"]
+
+[[commands]]
+name = "npm start"
+command = ["npm", "start"]
+
+[[commands]]
+name = "npm test"
+command = ["npm", "test"]
+
+[[commands]]
+name = "npm run dev"
+command = ["npm", "run", "dev"]
+
+[[snippets]]
+prefix = "asyncfn"
+description = "Async function"
+languages = ["typescript", "javascript"]
+body = """
+async function ${1:name}(${2}) {
+	$0
+}
+"""
+
+[[snippets]]
+prefix = "import"
+description = "ES module import"
+languages = ["typescript", "javascript"]
+body = "import { ${2} } from '${1:module}';"

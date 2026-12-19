@@ -33,6 +33,7 @@ fn open(cx: &mut TestAppContext, path: Option<&Path>, loaded: config::Loaded) ->
 	let recovery_root = recovery.path().to_path_buf();
 	let startup = Startup {
 		path: path.map(Path::to_path_buf),
+		..Startup::default()
 	};
 	let mut content = None;
 	let handle = cx.open_window(size(px(1100.), px(700.)), |window, cx| {
