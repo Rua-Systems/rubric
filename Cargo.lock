@@ -6797,6 +6797,7 @@ name = "rubric-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "env_logger",
  "gpui-kit",
  "log",

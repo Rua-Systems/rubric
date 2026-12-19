@@ -53,3 +53,11 @@ The tests drive the same views in headless windows.
 - [ ] With the completion menu open (Ctrl+Space), no ghost text appears.
 - [ ] Turning the network off shows the failure in the status bar; the editor stays responsive.
 
+## Finished app
+
+Everything in the editor window is covered by headless window tests, but nobody has looked at the release build on screen.
+
+- [ ] **first** Start `target\release\rubric.exe` from Explorer: no console window opens, the window and the taskbar show the Rubric icon (a dark square with a red bar and three lines).
+- [ ] **first** Go through the "Editor window" items above with the release build.
+- [ ] On a real Linux desktop (X11 and Wayland), build with `cargo build --release` and start it. Only a container build and the headless tests ran on Linux (all passed); no Linux window was opened.
+

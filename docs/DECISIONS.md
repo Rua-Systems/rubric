@@ -75,3 +75,9 @@ Choices that the build prompt did not cover, newest last. Each entry: what was c
 - **Answers.** At most 16 lines are shown. Text the model repeats from the rest of the current line is removed. An answer that is only whitespace, or that the text after the cursor already starts with, shows nothing. Responses over 1 MB are refused.
 - **Status bar.** "AI" when configured, "AI: off for this file" when the active file may not be sent, and "AI: <reason>" in the warning color after a failed request, until the next success.
 
+## Phase 6
+
+- **Icon.** A dark rounded square with a red bar (a rubric is a heading in red ink) and three lines of text, drawn by `tools/make_icon.py` without image libraries. `crates/app/build.rs` embeds it as resource 1 on Windows, where GPUI loads the window icon from.
+- **Linux check.** A throwaway Debian 12 container ran fmt, clippy, the tests and a release build. The package list in the README is the one that container needed.
+- **Start time.** Measured as the time until the window exists (`MainWindowHandle`), five runs each. The first start of a newly built executable takes 2 to 4 seconds because Windows scans the new file; a fresh copy of the same file showed the same delay once and not again.
+
