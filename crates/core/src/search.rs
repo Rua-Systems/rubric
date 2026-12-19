@@ -59,6 +59,9 @@ pub struct SearchMatch {
 	/// Byte range of the match inside `line_text`.
 	pub start: usize,
 	pub end: usize,
+	/// Byte offset of the match in the full line (differs from `start` when
+	/// the line was cut).
+	pub column: usize,
 }
 
 /// Searches `root` on the local disk, respecting `.gitignore`, `.ignore` and
@@ -113,6 +116,7 @@ pub fn search_text(
 				line_text,
 				start,
 				end,
+				column: found.start(),
 			});
 		}
 	}

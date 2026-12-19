@@ -6152,32 +6152,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rubric-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "gpui-kit",
+ "log",
+ "lsp-types",
+ "regex",
+ "rubric-core",
+ "serde_json",
+ "smol",
+ "tempfile",
+]
+
+[[package]]
 name = "rubric-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
  "encoding_rs",
- "futures",
  "globset",
  "ignore",
  "log",
  "parking_lot",
  "regex",
  "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "trash",
-]
-
-[[package]]
-name = "rubric-spike"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui-kit",
- "lsp-types",
- "smol",
 ]
 
 [[package]]

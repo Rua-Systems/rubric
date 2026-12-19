@@ -19,3 +19,15 @@ Choices that the build prompt did not cover, newest last. Each entry: what was c
 - **Killing process trees.** Windows uses `taskkill /T /F`. Linux starts each child in its own process group and kills the group.
 - **Mixed line endings.** A file with mixed line endings is shown with its most used style, and saving writes that style on every line. The status bar marks such files.
 - **Encodings.** Only UTF-8, with or without BOM, is editable. UTF-16 with a BOM is decoded and shown read-only. Anything else is shown read-only with lossy decoding. Files with NUL bytes or many control characters count as binary and do not open.
+
+## Phase 2
+
+- **Own find bar.** The editor's built-in search has no regex mode, so Rubric turns it off and draws its own find and replace bar (case, whole word, regex, `$1` in regex replacements). Matches are highlighted with editor decorations, up to 20,000 per file.
+- **Own bracket matching and comment toggle.** The editor has neither. Bracket matching scans up to 200 KB around the cursor and skips string literals. The comment toggle uses each language's line comment, or wraps the lines in a block comment when the language has none (HTML, CSS). JSON has no comment syntax, so the command only shows a note there.
+- **Quick open.** A fuzzy subsequence match on the relative path, with bonuses for the file name, word starts and consecutive characters. The file list (up to 200,000 files, `.gitignore` respected) is cached per folder and dropped when the tree changes.
+- **Clean buffers follow the disk.** When the window gets focus again, buffers without unsaved changes reload if their file changed on disk. Buffers with unsaved changes are left alone until they are saved, and then the conflict dialog asks.
+- **Deleted files keep their tabs.** Deleting a file in the tree leaves an open tab open, so its text is not lost; saving it writes the file again.
+- **A file argument opens no folder.** `rubric file.rs` opens only the file. `rubric folder` opens the folder in the sidebar.
+- **Recovery folders.** Each running instance has its own recovery folder with an exclusively locked `lock` file. At start, any folder whose lock can be taken belongs to an instance that ended without closing, and its buffers are offered for restore. Unsaved text is written 1.5 seconds after the last edit. A clean exit empties the folder.
+- **Palette actions run after the dialog closes.** The palette closes first and then dispatches the action to the editor, so commands act on the file, not on the palette.
+- **No title bar menu on Windows.** Windows has no global menu bar, so the File, Edit, Go and View menus are drawn in Rubric's own title bar.

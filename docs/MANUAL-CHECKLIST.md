@@ -12,3 +12,16 @@ Things that could not be checked automatically, or that need a person. Try the i
 ## Files
 
 - [ ] Save through a symbolic link on Windows (needs Developer Mode or admin rights to create the link). The link stays a link and the target changes. (The automated test is skipped without that right.)
+
+## Editor window
+
+The tests drive the same views in headless windows.
+
+- [ ] **first** Start `rubric <folder>`. The sidebar shows the folder, files open with one click, and the dark theme looks consistent (title bar, tabs, editor, status bar).
+- [ ] Drag a file and a folder from Explorer onto the window.
+- [ ] Open the File menu in the title bar and use Open File and Open Folder (the native dialogs).
+- [ ] Right click in the tree: New File, New Folder, Rename, Delete. Delete moves the file to the Recycle Bin.
+- [ ] Close the window with unsaved changes: the dialog offers Save All, Don't Save and Cancel.
+- [ ] End the process with Task Manager while a file has unsaved changes, start Rubric again and restore them.
+- [ ] Brackets next to the cursor are framed; the current line is highlighted.
+- [ ] Save As shows the native save dialog.

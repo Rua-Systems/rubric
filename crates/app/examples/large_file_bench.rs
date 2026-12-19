@@ -1,8 +1,10 @@
-//! Throwaway Phase 1 spike. Deleted once the foundation gates are recorded.
+//! The Phase 1 large file benchmark, kept so the numbers in
+//! `docs/PHASE1-GATES.md` can be measured again.
 //!
-//! `rubric-spike` opens a small editor window.
-//! `rubric-spike --bench` opens a 100,000 line file, scrolls through it and
-//! types into it, measuring frame intervals, then prints the numbers and quits.
+//! `cargo run --release -p rubric-app --example large_file_bench` opens a
+//! small editor window. With `--bench` it opens a 100,000 line file, scrolls
+//! through it and types into it, measuring frame intervals, then prints the
+//! numbers and quits. With `--clipboard` it checks the real OS clipboard.
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

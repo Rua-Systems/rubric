@@ -467,7 +467,7 @@ mod tests {
 	use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 	fn block<T>(future: BoxFuture<T>) -> anyhow::Result<T> {
-		futures::executor::block_on(future)
+		crate::runtime::handle().block_on(future)
 	}
 
 	#[test]

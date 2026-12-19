@@ -1,0 +1,30 @@
+[package]
+name = "rubric-app"
+description = "The Rubric desktop editor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rubric_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rubric"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+env_logger = { version = "0.11.13", default-features = false, features = ["auto-color", "humantime"] }
+gpui-kit.workspace = true
+log = "0.4.35"
+lsp-types.workspace = true
+regex = "1.13.2"
+rubric-core = { path = "../core" }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+smol.workspace = true
+tempfile = "3.27.0"

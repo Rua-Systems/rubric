@@ -1,4 +1,5 @@
 //! Phase 1 gate tests, run against the real `gpui-kit` editor in headless windows.
+//! They guard the foundation the app is built on: input, clipboard, completion.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ use lsp_types::{
 	InlineCompletionItem, InlineCompletionResponse,
 };
 
-actions!(spike_test, [Probe]);
+actions!(gate_test, [Probe]);
 
 struct Fixture {
 	editor: Entity<EditorState>,

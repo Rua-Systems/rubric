@@ -2,7 +2,7 @@
 
 Checked on 2026-12-19 on a laptop with Windows 11, a Core i7-14650HX and 16 GB RAM: gpui-kit 1.0.0, Rust 1.100.1, release build.
 
-The throwaway spike is `crates/spike`. Phase 2 deletes it and moves its gate tests into the app crate.
+The throwaway spike was `crates/spike`. Phase 2 removed it: the gate tests now live in `crates/app/tests/gates.rs` and the benchmark in `crates/app/examples/large_file_bench.rs`.
 
 ## Gate 1: release build, window opens
 
