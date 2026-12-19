@@ -20,6 +20,8 @@ type OnPick = Rc<dyn Fn(Pick, &mut Window, &mut App)>;
 pub enum Pick {
 	File(Location),
 	Command(Box<dyn Action>),
+	/// An SSH alias or a typed `user@host:port`.
+	Host(String),
 }
 
 enum Kind {
@@ -30,6 +32,8 @@ enum Kind {
 		loading: bool,
 	},
 	Commands(Vec<PaletteEntry>),
+	/// Aliases from `~/.ssh/config`; the typed text is offered too.
+	Hosts(Vec<String>),
 }
 
 pub struct Picker {
@@ -84,6 +88,33 @@ impl Picker {
 		}
 	}
 
+	pub fn hosts(
+		aliases: Vec<String>,
+		on_pick: impl Fn(Pick, &mut Window, &mut App) + 'static,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let mut this = Self {
+			state: cx.new(|cx| CommandState::new(window, cx)),
+			kind: Kind::Hosts(aliases),
+			query: String::new(),
+			shown: Vec::new(),
+			on_pick: Rc::new(on_pick),
+		};
+		this.filter();
+		this
+	}
+
+	/// The typed host, when it is not one of the shown aliases.
+	fn typed_host(&self) -> Option<String> {
+		let Kind::Hosts(aliases) = &self.kind else {
+			return None;
+		};
+		let typed = self.query.trim();
+		let exact = self.shown.iter().any(|index| aliases[*index] == typed);
+		(!typed.is_empty() && !exact).then(|| typed.to_string())
+	}
+
 	/// Supplies the file list once it has loaded.
 	pub fn set_files(
 		&mut self,
@@ -102,8 +133,15 @@ impl Picker {
 	}
 
 	fn filter(&mut self) {
-		if let Kind::Files { files, .. } = &self.kind {
-			self.shown = fuzzy::rank(&self.query, files.iter().map(String::as_str), MAX_SHOWN);
+		match &self.kind {
+			Kind::Files { files, .. } => {
+				self.shown = fuzzy::rank(&self.query, files.iter().map(String::as_str), MAX_SHOWN);
+			}
+			Kind::Hosts(aliases) => {
+				self.shown =
+					fuzzy::rank(&self.query, aliases.iter().map(String::as_str), MAX_SHOWN);
+			}
+			Kind::Commands(_) => {}
 		}
 	}
 
@@ -126,6 +164,13 @@ impl Picker {
 				};
 				Pick::Command(entry.action.boxed_clone())
 			}
+			Kind::Hosts(aliases) => match self.shown.get(row) {
+				Some(index) => Pick::Host(aliases[*index].clone()),
+				None => match self.typed_host() {
+					Some(typed) => Pick::Host(typed),
+					None => return,
+				},
+			},
 		};
 		let on_pick = self.on_pick.clone();
 		gpui_kit::component::WindowExt::close_dialog(window, cx);
@@ -232,6 +277,37 @@ impl Render for Picker {
 				.placeholder("Run a command")
 				.items(entries.iter().map(command_row).collect::<Vec<_>>())
 				.into_any_element(),
+			Kind::Hosts(aliases) => {
+				let mut items: Vec<CommandItem> = self
+					.shown
+					.iter()
+					.map(|index| CommandItem::new().label(aliases[*index].clone()))
+					.collect();
+				if let Some(typed) = self.typed_host() {
+					items.push(CommandItem::new().label(format!("Connect to {typed}")));
+				}
+				command
+					.filterable(false)
+					.placeholder("SSH host alias or user@host:port")
+					.items(items)
+					.empty(|_, _, cx| {
+						div()
+							.p_3()
+							.text_sm()
+							.text_color(cx.theme().muted_foreground)
+							.child("No hosts in ~/.ssh/config. Type user@host:port.")
+					})
+					.on_query(move |query, _, cx| {
+						let query = query.to_string();
+						view.update(cx, |this, cx| {
+							this.query = query;
+							this.filter();
+							cx.notify();
+						})
+						.ok();
+					})
+					.into_any_element()
+			}
 		}
 	}
 }

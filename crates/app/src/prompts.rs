@@ -77,8 +77,56 @@ pub fn prompt_text(
 	select: Option<std::ops::Range<usize>>,
 	on_submit: impl Fn(String, &mut Window, &mut App) -> Result<(), String> + 'static,
 ) {
-	let title: SharedString = title.into();
-	let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.to_string()));
+	prompt(
+		window,
+		cx,
+		title.into(),
+		None,
+		initial,
+		select,
+		false,
+		on_submit,
+	);
+}
+
+/// Asks for a password or passphrase: the text is hidden, and the input is
+/// cleared once submitted.
+pub fn prompt_secret(
+	window: &mut Window,
+	cx: &mut App,
+	title: impl Into<SharedString>,
+	message: impl Into<SharedString>,
+	echo: bool,
+	on_submit: impl Fn(String, &mut Window, &mut App) -> Result<(), String> + 'static,
+) {
+	prompt(
+		window,
+		cx,
+		title.into(),
+		Some(message.into()),
+		"",
+		None,
+		!echo,
+		on_submit,
+	);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prompt(
+	window: &mut Window,
+	cx: &mut App,
+	title: SharedString,
+	message: Option<SharedString>,
+	initial: &str,
+	select: Option<std::ops::Range<usize>>,
+	masked: bool,
+	on_submit: impl Fn(String, &mut Window, &mut App) -> Result<(), String> + 'static,
+) {
+	let input = cx.new(|cx| {
+		InputState::new(window, cx)
+			.masked(masked)
+			.default_value(initial.to_string())
+	});
 	if let Some(range) = select {
 		input.update(cx, |state, cx| state.set_selected_range(range, cx));
 	}
@@ -90,6 +138,9 @@ pub fn prompt_text(
 		let on_submit = on_submit.clone();
 		Rc::new(move |window: &mut Window, cx: &mut App| {
 			let text = input.read(cx).value().to_string();
+			if masked {
+				input.update(cx, |state, cx| state.set_value("", window, cx));
+			}
 			match on_submit(text, window, cx) {
 				Ok(()) => window.close_dialog(cx),
 				Err(message) => {
@@ -120,11 +171,18 @@ pub fn prompt_text(
 			.w(px(520.))
 			.close_button(false)
 			.child(
-				v_flex().gap_2().child(Input::new(&input)).children(
-					error.borrow().clone().map(|message| {
+				v_flex()
+					.gap_2()
+					.children(message.clone().map(|message| {
+						div()
+							.text_sm()
+							.text_color(cx.theme().muted_foreground)
+							.child(message)
+					}))
+					.child(Input::new(&input))
+					.children(error.borrow().clone().map(|message| {
 						div().text_sm().text_color(cx.theme().danger).child(message)
-					}),
-				),
+					})),
 			)
 			.footer(
 				h_flex()

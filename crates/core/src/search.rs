@@ -102,24 +102,40 @@ pub fn search_text(
 	results: &mut Vec<SearchMatch>,
 ) {
 	for (number, line) in text.lines().enumerate() {
-		for found in regex.find_iter(line) {
-			if found.start() == found.end() {
-				continue;
-			}
-			if results.len() >= max_results {
-				return;
-			}
-			let (line_text, start, end) = clip_line(line, found.start(), found.end());
-			results.push(SearchMatch {
-				path: path.to_string(),
-				line: number as u32,
-				line_text,
-				start,
-				end,
-				column: found.start(),
-			});
+		if !search_line(path, number as u32, line, regex, max_results, results) {
+			return;
 		}
 	}
+}
+
+/// Appends the matches of `regex` in one line. Returns false once
+/// `max_results` is reached.
+pub fn search_line(
+	path: &str,
+	number: u32,
+	line: &str,
+	regex: &Regex,
+	max_results: usize,
+	results: &mut Vec<SearchMatch>,
+) -> bool {
+	for found in regex.find_iter(line) {
+		if found.start() == found.end() {
+			continue;
+		}
+		if results.len() >= max_results {
+			return false;
+		}
+		let (line_text, start, end) = clip_line(line, found.start(), found.end());
+		results.push(SearchMatch {
+			path: path.to_string(),
+			line: number,
+			line_text,
+			start,
+			end,
+			column: found.start(),
+		});
+	}
+	results.len() < max_results
 }
 
 /// Cuts very long lines around the match, keeping byte offsets valid.

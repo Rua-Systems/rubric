@@ -32,6 +32,23 @@ gpui-kit = { version = "=1.0.0", features = [
 lsp-types = { version = "0.97.0", features = ["proposed"] }
 anyhow = "1"
 smol = "2"
+# Pinned exactly. `ring` is the crypto backend: it needs no NASM on Windows.
+russh = { version = "=0.66.2", default-features = false, features = [
+	"ring",
+	"flate2",
+	"cipher-aes-cbc",
+	"cipher-aes-ctr",
+	"cipher-aes-gcm",
+	"kex-dh",
+	"kex-ecdh",
+	"kex-mlkem",
+	"kex-mlkem-nistp",
+	"key-ecdsa",
+	"key-rsa",
+	"key-encryption",
+	"hash-sha1",
+] }
+russh-sftp = "=4.0.0"
 
 # These speed up the debug application at run time (same list as gpui-kit).
 [profile.dev]

@@ -12,6 +12,7 @@ pub mod location;
 pub mod recovery;
 pub mod runtime;
 pub mod search;
+pub mod ssh;
 pub mod text;
 
 /// The product's display name. Rename the app here.

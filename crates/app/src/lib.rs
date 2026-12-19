@@ -8,6 +8,7 @@ pub mod find_bar;
 pub mod picker;
 pub mod project_search;
 pub mod prompts;
+pub mod remote;
 pub mod theme;
 pub mod workspace;
 

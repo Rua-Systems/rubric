@@ -25,3 +25,13 @@ The tests drive the same views in headless windows.
 - [ ] End the process with Task Manager while a file has unsaved changes, start Rubric again and restore them.
 - [ ] Brackets next to the cursor are framed; the current line is highlighted.
 - [ ] Save As shows the native save dialog.
+
+## SSH
+
+- [ ] "Connect to Host" (File menu or palette) lists the aliases from `~/.ssh/config`, and typing `user@host:port` offers to connect to it.
+- [ ] Agent login works with the Windows OpenSSH agent (`ssh-agent` service running, key added with `ssh-add`), and with `SSH_AUTH_SOCK` on Linux. Not tested yet.
+- [ ] A real host behind `ProxyJump` opens.
+- [ ] Against a real Linux host (inside a new `~/rubric-test` folder only): open, edit and save a file, find in project with and without `rg`, quick open, create, rename and delete in the tree. Remove the folder at the end.
+- [ ] Pull the network cable or turn off Wi-Fi while a remote file is open: the status bar shows "reconnecting", the edits stay, and saving after the network returns works (or asks, if the file changed on the server).
+- [ ] An unknown host key dialog shows the same SHA256 fingerprint as `ssh-keygen -lf` on the server.
+

@@ -30,6 +30,8 @@ actions!(
 		OpenConfig,
 		RevealActiveFile,
 		RefreshTree,
+		ConnectToHost,
+		ReconnectHost,
 		Quit,
 	]
 );
@@ -127,6 +129,8 @@ pub fn palette_entries() -> Vec<PaletteEntry> {
 		entry("File: Open File...", OpenFile),
 		entry("File: Open Folder...", OpenFolder),
 		entry("File: Close Folder", CloseFolder),
+		entry("Remote: Connect to Host...", ConnectToHost),
+		entry("Remote: Reconnect", ReconnectHost),
 		entry("File: Save", Save),
 		entry("File: Save As...", SaveAs),
 		entry("File: Save All", SaveAll),
@@ -159,6 +163,7 @@ fn menus() -> Vec<Menu> {
 				MenuItem::action("Open File...", OpenFile),
 				MenuItem::action("Open Folder...", OpenFolder),
 				MenuItem::action("Close Folder", CloseFolder),
+				MenuItem::action("Connect to Host...", ConnectToHost),
 				MenuItem::separator(),
 				MenuItem::action("Save", Save),
 				MenuItem::action("Save As...", SaveAs),

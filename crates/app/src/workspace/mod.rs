@@ -1,4 +1,6 @@
 //! The window's root view: sidebar, tabs, editor, panels and status bar.
+mod ssh;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -20,6 +22,7 @@ use rubric_core::config::{self, Config, ConfigError};
 use rubric_core::document::{self, DiskChange, Opened, SaveResult};
 use rubric_core::fs::{FileSystem, LocalFs};
 use rubric_core::location::{Host, Location};
+use rubric_core::ssh::ConnectionState;
 use rubric_core::text::{Encoding, LineEnding, TextFormat};
 use rubric_core::{APP_NAME, comment, recovery, runtime};
 
@@ -30,6 +33,7 @@ use crate::find_bar::{FindBar, FindBarEvent};
 use crate::picker::{Pick, Picker};
 use crate::project_search::{ProjectSearch, ProjectSearchEvent};
 use crate::prompts::{self, Choice};
+use crate::remote::{self, UiPrompter};
 
 /// Called when a save finishes, with whether it saved.
 type AfterSave = Box<dyn FnOnce(&mut Workspace, bool, &mut Window, &mut Context<Workspace>)>;
@@ -66,6 +70,11 @@ pub struct Workspace {
 	menu_bar: Entity<AppMenuBar>,
 	closing: bool,
 	buffer_subscriptions: HashMap<u64, Subscription>,
+	/// Connected SSH hosts, by the name the user typed.
+	remote: HashMap<String, ssh::RemoteHost>,
+	prompter: Arc<UiPrompter>,
+	/// A host being connected to, for the status bar.
+	connecting: Option<String>,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -116,6 +125,18 @@ impl Workspace {
 				.map(Arc::new)
 		});
 
+		// Questions from SSH connections are shown here, one at a time.
+		let (prompter, mut jobs) = UiPrompter::new();
+		cx.spawn_in(window, async move |this, cx| {
+			while let Some(job) = jobs.recv().await {
+				let shown = this.update_in(cx, |_, window, cx| remote::show(job, window, cx));
+				if shown.is_err() {
+					break;
+				}
+			}
+		})
+		.detach();
+
 		let focus = cx.focus_handle();
 		// Key bindings need a focused element in the window.
 		focus.focus(window, cx);
@@ -141,6 +162,9 @@ impl Workspace {
 			menu_bar,
 			closing: false,
 			buffer_subscriptions: HashMap::new(),
+			remote: HashMap::new(),
+			prompter: Arc::new(prompter),
+			connecting: None,
 			_subscriptions: subscriptions,
 		};
 		this.sidebar_visible = this.config.editor.show_sidebar;
@@ -197,7 +221,7 @@ impl Workspace {
 	fn fs_for(&self, host: &Host) -> Option<Arc<dyn FileSystem>> {
 		match host {
 			Host::Local => Some(self.local_fs.clone()),
-			Host::Ssh(_) => None,
+			Host::Ssh(label) => self.remote.get(label).map(|remote| remote.fs.clone()),
 		}
 	}
 
@@ -903,6 +927,7 @@ impl Workspace {
 
 	fn finish(&mut self, _cx: &mut Context<Self>) {
 		self.closing = true;
+		self.close_connections();
 		if let Some(session) = &self.recovery {
 			session.clear();
 		}
@@ -1505,6 +1530,19 @@ impl Workspace {
 		}
 	}
 
+	fn on_connect_to_host(
+		&mut self,
+		_: &ConnectToHost,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		self.connect_to_host(window, cx);
+	}
+
+	fn on_reconnect_host(&mut self, _: &ReconnectHost, _: &mut Window, cx: &mut Context<Self>) {
+		self.reconnect(cx);
+	}
+
 	fn on_reveal(&mut self, _: &RevealActiveFile, _: &mut Window, cx: &mut Context<Self>) {
 		let location = self
 			.active_buffer()
@@ -1656,10 +1694,20 @@ impl Workspace {
 				);
 			}
 		}
-		let connection: SharedString = match self.root(cx).map(|root| root.host().clone()) {
-			Some(Host::Ssh(alias)) => format!("SSH: {alias}").into(),
-			_ => "Local".into(),
-		};
+		let (connection, connection_problem): (SharedString, bool) =
+			if let Some(label) = &self.connecting {
+				(format!("SSH: {label}: connecting").into(), false)
+			} else {
+				match self.root(cx).map(|root| root.host().clone()) {
+					Some(Host::Ssh(label)) => match self.host_state(&label) {
+						Some(ConnectionState::Connected) | None => {
+							(format!("SSH: {label}").into(), false)
+						}
+						Some(state) => (format!("SSH: {label}: {}", state.label()).into(), true),
+					},
+					_ => ("Local".into(), false),
+				}
+			};
 		h_flex()
 			.h(px(24.))
 			.flex_none()
@@ -1669,7 +1717,7 @@ impl Workspace {
 			.bg(theme.status_bar)
 			.border_t_1()
 			.border_color(theme.status_bar_border)
-			.child(item(connection))
+			.child(item(connection).when(connection_problem, |this| this.text_color(theme.warning)))
 			.child(item("No profile".into()))
 			.children(self.config_error.as_ref().map(|error| {
 				let text: SharedString = match error.line {
@@ -1754,6 +1802,8 @@ impl Render for Workspace {
 			.on_action(cx.listener(Self::on_quit))
 			.on_action(cx.listener(Self::on_show_completions))
 			.on_action(cx.listener(Self::on_reveal))
+			.on_action(cx.listener(Self::on_connect_to_host))
+			.on_action(cx.listener(Self::on_reconnect_host))
 			.on_action(cx.listener(|this, _: &QuickOpen, window, cx| this.quick_open(window, cx)))
 			.on_action(
 				cx.listener(|this, _: &CommandPalette, window, cx| {
