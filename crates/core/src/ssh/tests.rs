@@ -405,6 +405,10 @@ async fn search_and_file_lists_run_on_the_remote_host() {
 		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 		std::fs::write(path, text).unwrap();
 	};
+	// rg and git grep skip node_modules only through ignore files (as the
+	// local search does); grep and find skip it by name. With the ignore
+	// file all three give the same result.
+	write("app/.gitignore", "node_modules/\n");
 	write("app/src/a.ts", "const needle = 1;\nneedle();\n");
 	write("app/src/b ğ.ts", "// Needle here\n");
 	write("app/node_modules/x/index.js", "needle\n");

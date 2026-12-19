@@ -422,6 +422,11 @@ impl russh::server::Handler for SshSession {
 				.kill_on_drop(true);
 			#[cfg(unix)]
 			process.process_group(0);
+			// Git for Windows' sh rewrites arguments that look like POSIX
+			// paths (such as `/`) before it starts a Windows program like
+			// rg.exe. A real remote host does not.
+			#[cfg(windows)]
+			process.env("MSYS_NO_PATHCONV", "1");
 			let Ok(mut child) = process.spawn() else {
 				let _ = handle.exit_status_request(channel_id, 127).await;
 				let _ = handle.close(channel_id).await;

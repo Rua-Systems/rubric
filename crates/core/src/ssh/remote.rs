@@ -417,7 +417,7 @@ fn search_script(root: &str, query: &SearchQuery) -> String {
 		"cd {root} || exit 2\n\
 		 if command -v rg >/dev/null 2>&1; then\n\
 		 \texec rg --no-heading --with-filename --line-number --null --color never --no-messages \
-		 --hidden --no-require-git --glob '!.git'{rg_mode}{case}{word} -e {pattern} .\n\
+		 --path-separator / --hidden --no-require-git --glob '!.git'{rg_mode}{case}{word} -e {pattern} .\n\
 		 elif command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then\n\
 		 \texec git grep -z -n -I --untracked --exclude-standard --no-color{grep_mode}{case}{word} -e {pattern}\n\
 		 else\n\
@@ -482,7 +482,7 @@ async fn files(live: &Live, root: &str, limit: usize) -> anyhow::Result<Vec<Stri
 	let script = format!(
 		"cd {} || exit 2\n\
 		 if command -v rg >/dev/null 2>&1; then\n\
-		 \texec rg --files --null --hidden --no-require-git --glob '!.git' --no-messages\n\
+		 \texec rg --files --null --path-separator / --hidden --no-require-git --glob '!.git' --no-messages\n\
 		 elif command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then\n\
 		 \texec git ls-files -z --cached --others --exclude-standard\n\
 		 else\n\
