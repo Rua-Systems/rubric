@@ -181,7 +181,7 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 			path: path.to_path_buf(),
 			line,
 			column,
-			message: err.message().trim().to_string(),
+			message: plain_message(err.message()),
 		}
 	})?;
 	validate(&config).map_err(|message| ConfigError {
@@ -191,6 +191,25 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 		message,
 	})?;
 	Ok(config)
+}
+
+/// The parser's message in words for people: Rust type names become what
+/// the config file calls them.
+fn plain_message(message: &str) -> String {
+	let mut message = message.trim().to_string();
+	for (rust, plain) in [
+		("expected f32", "expected a number"),
+		("expected f64", "expected a number"),
+		("expected u8", "expected a whole number"),
+		("expected u16", "expected a whole number"),
+		("expected u32", "expected a whole number"),
+		("expected u64", "expected a whole number"),
+		("expected usize", "expected a whole number"),
+		("expected i64", "expected a whole number"),
+	] {
+		message = message.replace(rust, plain);
+	}
+	message
 }
 
 fn validate(config: &Config) -> Result<(), String> {
@@ -390,5 +409,22 @@ languages = ["typescript", "tsx", "javascript"]
 		assert_eq!(line_column("ab\nçd\n", 3), (2, 1));
 		// After 'ç' (two bytes).
 		assert_eq!(line_column("ab\nçd\n", 5), (2, 2));
+	}
+
+	#[test]
+	fn type_errors_name_the_kind_of_value() {
+		let error = parse("[editor]\nfont_size = \"büyük\"\n", Path::new("c.toml")).unwrap_err();
+		assert_eq!(error.line, Some(2));
+		assert!(
+			error.message.contains("expected a number"),
+			"{}",
+			error.message
+		);
+		let error = parse("[editor]\ntab_width = 2.5\n", Path::new("c.toml")).unwrap_err();
+		assert!(
+			error.message.contains("expected a whole number"),
+			"{}",
+			error.message
+		);
 	}
 }

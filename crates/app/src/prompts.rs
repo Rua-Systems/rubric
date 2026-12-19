@@ -6,8 +6,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-	App, AppContext as _, Focusable as _, IntoElement as _, ParentElement as _, SharedString,
-	Styled as _, Subscription, Window, div, px,
+	App, AppContext as _, FocusHandle, Focusable as _, IntoElement as _, ParentElement as _,
+	SharedString, Styled as _, Subscription, Window, div, px,
 };
 
 /// How a confirmation button looks.
@@ -19,7 +19,9 @@ pub enum Choice {
 }
 
 /// Asks a question with buttons. `on_choice` gets the index of the button;
-/// Escape closes the dialog without calling it.
+/// Escape closes the dialog without calling it. Enter picks the focused
+/// button, which is the first one when the dialog opens: make it the choice
+/// that loses nothing.
 pub fn confirm(
 	window: &mut Window,
 	cx: &mut App,
@@ -31,6 +33,10 @@ pub fn confirm(
 	let title: SharedString = title.into();
 	let message: SharedString = message.into();
 	let on_choice = Rc::new(on_choice);
+	// One focus handle per button, made once: Enter goes to the dialog
+	// before the button, so the dialog asks which button has the focus.
+	let handles: Rc<Vec<FocusHandle>> =
+		Rc::new(buttons.iter().map(|_| cx.focus_handle()).collect());
 	window.open_dialog(cx, move |dialog, _, cx| {
 		let footer =
 			h_flex()
@@ -39,20 +45,31 @@ pub fn confirm(
 				.w_full()
 				.children(buttons.iter().enumerate().map(|(index, (label, choice))| {
 					let on_choice = on_choice.clone();
-					let button = Button::new(("choice", index)).label(*label).on_click(
-						move |_, window, cx| {
+					let button = Button::new(("choice", index))
+						.label(*label)
+						.track_focus(&handles[index])
+						.on_click(move |_, window, cx| {
 							window.close_dialog(cx);
 							on_choice(index, window, cx);
-						},
-					);
+						});
 					match choice {
 						Choice::Primary => button.primary(),
 						Choice::Danger => button.danger(),
 						Choice::Normal => button.outline(),
 					}
 				}));
+		let on_enter = on_choice.clone();
+		let handles = handles.clone();
 		dialog
 			.title(title.clone())
+			.on_ok(move |_, window, cx| {
+				let index = handles
+					.iter()
+					.position(|handle| handle.is_focused(window))
+					.unwrap_or(0);
+				on_enter(index, window, cx);
+				true
+			})
 			.w(px(460.))
 			.close_button(false)
 			.overlay_closable(false)

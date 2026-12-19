@@ -55,12 +55,15 @@ You can also open files and folders from the File menu or by dragging them onto 
 | Ctrl+F, Ctrl+H, F3, Shift+F3 | Find, replace, next and previous match |
 | Ctrl+Shift+F | Find in project |
 | Ctrl+G | Go to line |
-| Ctrl+/ | Toggle comment |
+| Ctrl+/ | Toggle comment (Ctrl+Shift+7 on a Turkish Q keyboard, where `/` is Shift+7) |
+| F12, Ctrl+click | Go to definition |
 | Ctrl+Space | Completions |
 | Shift+Alt+F | Format document |
 | Ctrl+B | Show or hide the sidebar |
 | Ctrl+, | Open the config file |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
+
+Shortcuts follow the character a key types, not its position, so on other keyboard layouts a shortcut with a symbol is pressed the way that symbol is typed.
 
 Everything else (connect to host, trust folder, run a profile command, toggle the output panel) is in the command palette.
 

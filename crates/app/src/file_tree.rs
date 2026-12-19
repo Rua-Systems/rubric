@@ -19,6 +19,14 @@ use rubric_core::runtime;
 use crate::actions::OpenFolder;
 use crate::prompts::{self, Choice};
 
+/// Version control folders, left out of the tree as in most editors. Quick
+/// open and find in project skip them too.
+const HIDDEN_FOLDERS: [&str; 3] = [".git", ".hg", ".svn"];
+
+fn shown(entry: &DirEntry) -> bool {
+	!(entry.is_dir && HIDDEN_FOLDERS.contains(&entry.name.as_str()))
+}
+
 pub enum TreeEvent {
 	Open(Location),
 	Renamed { from: Location, to: Location },
@@ -150,7 +158,7 @@ impl FileTree {
 		let Some(entries) = self.children.get(dir) else {
 			return;
 		};
-		for entry in entries {
+		for entry in entries.iter().filter(|entry| shown(entry)) {
 			let expanded = entry.is_dir && self.expanded.contains(&entry.path);
 			rows.push(Row {
 				path: entry.path.clone(),
@@ -553,8 +561,20 @@ fn menu_item(
 	run: impl Fn(&mut FileTree, &mut Window, &mut Context<FileTree>) + 'static,
 ) -> PopupMenuItem {
 	let view = view.clone();
+	let run = std::rc::Rc::new(run);
 	PopupMenuItem::new(label).on_click(move |_, window, cx| {
-		view.update(cx, |this, cx| run(this, window, cx)).ok();
+		// Run once the menu has closed, from the tree: a dialog opened here
+		// gives the focus back to the tree when it closes, not to the menu
+		// that no longer exists, which would leave the keyboard dead.
+		let view = view.clone();
+		let run = run.clone();
+		window.defer(cx, move |window, cx| {
+			view.update(cx, |this, cx| {
+				this.focus.focus(window, cx);
+				run(this, window, cx);
+			})
+			.ok();
+		});
 	})
 }
 
@@ -661,5 +681,29 @@ impl Render for FileTree {
 					}),
 			)
 			.into_any_element()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn entry(name: &str, is_dir: bool) -> DirEntry {
+		DirEntry {
+			name: name.into(),
+			path: format!("/p/{name}"),
+			is_dir,
+			is_symlink: false,
+		}
+	}
+
+	#[test]
+	fn version_control_folders_are_hidden() {
+		assert!(!shown(&entry(".git", true)));
+		assert!(!shown(&entry(".svn", true)));
+		assert!(shown(&entry(".gitignore", false)));
+		assert!(shown(&entry(".github", true)));
+		// A file that happens to be named .git (a worktree link) stays visible.
+		assert!(shown(&entry(".git", false)));
 	}
 }

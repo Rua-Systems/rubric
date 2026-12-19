@@ -89,6 +89,11 @@ fn hash_rope(rope: &Rope) -> u64 {
 	hasher.finish()
 }
 
+/// Length and hash of a text, to tell texts apart cheaply.
+pub(crate) fn fingerprint(rope: &Rope) -> (usize, u64) {
+	(rope.len(), hash_rope(rope))
+}
+
 impl Buffer {
 	pub fn new(
 		init: BufferInit,
@@ -148,6 +153,8 @@ impl Buffer {
 			let rope = editor.read(cx).text();
 			(rope.len(), hash_rope(rope))
 		};
+		// Version 1 is the text as opened.
+		version.observe((saved_len, saved_hash));
 		let mut this = Self {
 			id: init.id,
 			location: init.location,
@@ -200,9 +207,10 @@ impl Buffer {
 	}
 
 	fn on_change(&mut self, cx: &mut Context<Self>) {
-		self.version.bump();
 		let rope = self.editor.read(cx).text();
-		let clean = rope.len() == self.saved_len && hash_rope(rope) == self.saved_hash;
+		let fingerprint = fingerprint(rope);
+		self.version.observe(fingerprint);
+		let clean = fingerprint == (self.saved_len, self.saved_hash);
 		self.dirty = !clean;
 		self.last_cursor = None;
 		self.update_brackets(cx);

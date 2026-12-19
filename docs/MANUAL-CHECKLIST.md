@@ -2,6 +2,8 @@
 
 Things that could not be checked automatically, or that need a person. Try the items marked **first** before the others.
 
+Items marked [x] were checked in the release build's real window with synthetic input: Win32 keyboard and mouse messages sent to Rubric's window, with screenshots taken from the window. That exercises the app the way a user would, but not a physical keyboard, the clipboard, native dialogs or drag and drop.
+
 ## Input and clipboard
 
 - [ ] **first** With the Turkish Q keyboard layout, type `ğ ü ş ı ö ç Ğ Ü Ş İ Ö Ç` in a file. Every character appears once, nothing else happens.
@@ -20,10 +22,10 @@ The tests drive the same views in headless windows.
 - [ ] **first** Start `rubric <folder>`. The sidebar shows the folder, files open with one click, and the dark theme looks consistent (title bar, tabs, editor, status bar).
 - [ ] Drag a file and a folder from Explorer onto the window.
 - [ ] Open the File menu in the title bar and use Open File and Open Folder (the native dialogs).
-- [ ] Right click in the tree: New File, New Folder, Rename, Delete. Delete moves the file to the Recycle Bin.
+- [x] Right click in the tree: New File, Rename, Delete. Delete moves the file to the Recycle Bin. (New Folder not tried.)
 - [ ] Close the window with unsaved changes: the dialog offers Save All, Don't Save and Cancel.
-- [ ] End the process with Task Manager while a file has unsaved changes, start Rubric again and restore them.
-- [ ] Brackets next to the cursor are framed; the current line is highlighted.
+- [x] End the process while a file has unsaved changes, start Rubric again and restore them (Enter restores).
+- [x] Brackets next to the cursor are framed; the current line is highlighted.
 - [ ] Save As shows the native save dialog.
 
 ## SSH
@@ -37,17 +39,17 @@ The tests drive the same views in headless windows.
 
 ## Language servers and profiles
 
-- [ ] Open `crates/core/tests/fixtures/stacks` with Rubric. Open a file in each of the four folders and watch the profile name in the status bar change with the tab, without the layout moving.
+- [x] Open `crates/core/tests/fixtures/stacks` with Rubric. Open a file in each of the four folders and watch the profile name in the status bar change with the tab, without the layout moving.
 - [ ] Click "Angular (not trusted)" in the status bar: the prompt lists the exact commands. Trust it, then check that typing in `app.component.ts` shows completions, hovering shows types and Ctrl+click goes to definitions (needs the servers installed in the project, or on `PATH`).
 - [ ] Run "Angular: ng serve" from the palette in a real Angular project, then press Stop: the dev server and its children end (check Task Manager).
-- [ ] Format a file with Shift+Alt+F, once with prettier in a trusted folder and once with a language server only.
+- [ ] Format a file with Shift+Alt+F, once with prettier in a trusted folder and once with a language server only. (Prettier in the trusted React folder worked in the window test, CRLF kept; the language server case was not tried.)
 - [ ] Go to definition into another file opens it at the right line, including after emoji or Turkish letters earlier on the line.
 - [ ] A language server on a remote host (over SSH) starts on the remote machine and shows diagnostics.
-- [ ] Quit Rubric while servers run: no `node` processes stay behind.
+- [x] Quit Rubric while servers run: no `node` processes stay behind.
 
 ## AI completion
 
-- [ ] With a local Ollama (`[ai] enabled = true`, `endpoint = "http://localhost:11434/api/generate"`, `model = "qwen2.5-coder:1.5b"`), typing in a TypeScript file shows gray ghost text after a short pause. Tab accepts it, Escape dismisses it, typing on replaces it.
+- [ ] With a local Ollama (a local mock endpoint was used in the window test: ghost text, Tab, Escape, one request per pause, the key only in the header, nothing sent from `.env`) (`[ai] enabled = true`, `endpoint = "http://localhost:11434/api/generate"`, `model = "qwen2.5-coder:1.5b"`), typing in a TypeScript file shows gray ghost text after a short pause. Tab accepts it, Escape dismisses it, typing on replaces it.
 - [ ] With an HTTPS endpoint and a key in the variable named by `api_key_env`, suggestions arrive. Removing the variable and reloading the config shows "AI: the environment variable ... is not set" in the status bar.
 - [ ] `.env`, a gitignored file and a file matching `ai.exclude` show "AI: off for this file" and never get suggestions.
 - [ ] With the completion menu open (Ctrl+Space), no ghost text appears.
@@ -55,7 +57,7 @@ The tests drive the same views in headless windows.
 
 ## Finished app
 
-Everything in the editor window is covered by headless window tests, but nobody has looked at the release build on screen.
+The release build was driven in its window with synthetic input (see the note at the top), and the bugs found were fixed; the details are in `docs/DECISIONS.md` under "Window test pass". A person has still not used it with a physical keyboard and mouse.
 
 - [ ] **first** Start `target\release\rubric.exe` from Explorer: no console window opens, the window and the taskbar show the Rubric icon (a dark square with a red bar and three lines).
 - [ ] **first** Go through the "Editor window" items above with the release build.

@@ -5,13 +5,17 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Action, AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
 use rubric_app::actions::{
 	CloseTab, CommandPalette, FindInFile, FindInProject, QuickOpen, Save, ToggleComment,
 };
+use rubric_app::file_tree::TreeEvent;
+use rubric_app::prompts::Choice;
 use rubric_app::workspace::{Startup, Workspace};
-use rubric_core::config;
+use rubric_core::location::Location;
+use rubric_core::{config, recovery};
 
 struct Setup {
 	handle: WindowHandle<Root>,
@@ -27,9 +31,18 @@ fn defaults() -> config::Loaded {
 }
 
 fn open(cx: &mut TestAppContext, path: Option<&Path>, loaded: config::Loaded) -> Setup {
+	open_in(cx, path, loaded, tempfile::tempdir().unwrap())
+}
+
+/// Like [`open`], with a recovery folder that may hold earlier sessions.
+fn open_in(
+	cx: &mut TestAppContext,
+	path: Option<&Path>,
+	loaded: config::Loaded,
+	recovery: tempfile::TempDir,
+) -> Setup {
 	cx.executor().allow_parking();
 	cx.update(rubric_app::init);
-	let recovery = tempfile::tempdir().unwrap();
 	let recovery_root = recovery.path().to_path_buf();
 	let startup = Startup {
 		path: path.map(Path::to_path_buf),
@@ -402,4 +415,167 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 		}
 	}
 	found
+}
+
+/// Undo and Redo with nothing to replay used to bounce between the editor and
+/// the workspace forever, freezing the window. They must do nothing, whether
+/// they come from the keyboard in the editor or from the menu or palette.
+#[gpui_kit::test]
+fn undo_and_redo_with_nothing_to_replay_do_nothing(cx: &mut TestAppContext) {
+	// A loop never parks, so fail the run instead of hanging it.
+	let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let watched = done.clone();
+	std::thread::spawn(move || {
+		std::thread::sleep(Duration::from_secs(30));
+		if !watched.load(std::sync::atomic::Ordering::SeqCst) {
+			eprintln!("undo or redo with nothing to replay did not finish: an action loop");
+			std::process::exit(1);
+		}
+	});
+
+	let dir = tempfile::tempdir().unwrap();
+	let file = write(&dir.path().join("notes.txt"), "a\n");
+	let s = open(cx, Some(&file), defaults());
+	wait_for_buffer(&s, cx, 1);
+
+	with_window(&s, cx, |window, cx| window.press("ctrl-z", cx));
+	with_window(&s, cx, |window, cx| window.press("ctrl-y", cx));
+	dispatch(&s, cx, Undo);
+	dispatch(&s, cx, Redo);
+	assert_eq!(active_text(&s, cx), "a\n");
+
+	with_window(&s, cx, |window, cx| window.input("b", cx));
+	assert_eq!(active_text(&s, cx), "ba\n");
+	dispatch(&s, cx, Undo);
+	assert_eq!(active_text(&s, cx), "a\n");
+	dispatch(&s, cx, Undo);
+	assert_eq!(active_text(&s, cx), "a\n");
+	dispatch(&s, cx, Redo);
+	assert_eq!(active_text(&s, cx), "ba\n");
+	dispatch(&s, cx, Redo);
+	assert_eq!(active_text(&s, cx), "ba\n");
+
+	// From the command palette, which holds the focus until it closes.
+	let palette = |s: &Setup, cx: &mut TestAppContext, command: &str| {
+		dispatch(s, cx, CommandPalette);
+		assert!(has_dialog(s, cx));
+		with_window(s, cx, |window, cx| window.input(command, cx));
+		with_window(s, cx, |window, cx| window.press("enter", cx));
+		assert!(!has_dialog(s, cx));
+	};
+	palette(&s, cx, "edit: undo");
+	assert_eq!(active_text(&s, cx), "a\n");
+	palette(&s, cx, "edit: undo");
+	assert_eq!(active_text(&s, cx), "a\n");
+	palette(&s, cx, "edit: redo");
+	assert_eq!(active_text(&s, cx), "ba\n");
+	palette(&s, cx, "edit: redo");
+	assert_eq!(active_text(&s, cx), "ba\n");
+	done.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Unsaved work of instances that ended without closing comes back. Enter
+/// restores it (the choice that loses nothing), and a file kept by two such
+/// instances comes back once, with the newer text.
+#[gpui_kit::test]
+fn enter_restores_the_unsaved_work_of_a_crashed_instance(cx: &mut TestAppContext) {
+	let dir = tempfile::tempdir().unwrap();
+	let file = write(&dir.path().join("notes.txt"), "saved\n");
+	let location = Location::local(file.clone());
+	let kept = tempfile::tempdir().unwrap();
+	for text in ["older ğ\n", "newer ş\n"] {
+		let session = recovery::Session::start(kept.path()).unwrap();
+		let entry = recovery::Entry::for_location(Some(&location), "notes.txt", text.into());
+		session.store("buffer-1", &entry).unwrap();
+		// Dropped without finishing, as when the process is killed.
+		drop(session);
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	let kept_path = kept.path().to_path_buf();
+	let s = open_in(cx, Some(dir.path()), defaults(), kept);
+	wait_until(cx, "the recovery question", |cx| has_dialog(&s, cx));
+	with_window(&s, cx, |window, cx| window.press("enter", cx));
+	wait_for_buffer(&s, cx, 1);
+	assert_eq!(active_text(&s, cx), "newer ş\n");
+	assert!(active_dirty(&s, cx));
+	assert!(!has_dialog(&s, cx));
+	std::thread::sleep(Duration::from_millis(200));
+	cx.run_until_parked();
+	assert_eq!(buffer_count(&s, cx), 1);
+	assert_eq!(std::fs::read_to_string(&file).unwrap(), "saved\n");
+	assert!(recovery::find_orphans(&kept_path).is_empty());
+}
+
+/// Deleting a folder from the tree closes the tabs of its files that have no
+/// unsaved changes and keeps the others, so no typing is lost.
+#[gpui_kit::test]
+fn deleting_a_folder_closes_its_clean_tabs(cx: &mut TestAppContext) {
+	let dir = tempfile::tempdir().unwrap();
+	let clean = write(&dir.path().join("eski").join("a.txt"), "a\n");
+	let edited = write(&dir.path().join("eski").join("b.txt"), "b\n");
+	let other = write(&dir.path().join("c.txt"), "c\n");
+	let s = open(cx, Some(dir.path()), defaults());
+	let open_file = |cx: &mut TestAppContext, path: &Path, count: usize| {
+		let path = path.to_path_buf();
+		with_window(&s, cx, |window, cx| {
+			s.workspace
+				.update(cx, |workspace, cx| workspace.open_path(path, window, cx))
+		});
+		wait_for_buffer(&s, cx, count);
+	};
+	open_file(cx, &clean, 1);
+	open_file(cx, &edited, 2);
+	with_window(&s, cx, |window, cx| window.input("değişti ", cx));
+	assert!(active_dirty(&s, cx));
+	open_file(cx, &other, 3);
+
+	std::fs::remove_dir_all(dir.path().join("eski")).unwrap();
+	let folder = Location::local(dir.path().join("eski"));
+	with_window(&s, cx, |_, cx| {
+		let tree = s.workspace.read(cx).tree().clone();
+		tree.update(cx, |_, cx| cx.emit(TreeEvent::Deleted(folder)));
+	});
+	let open: Vec<String> = cx.update(|cx| {
+		s.workspace
+			.read(cx)
+			.buffers()
+			.iter()
+			.map(|buffer| buffer.read(cx).title())
+			.collect()
+	});
+	assert_eq!(open, ["b.txt", "c.txt"]);
+}
+
+/// In a question, Enter takes the focused button: the first one at first,
+/// another after Tab. Escape takes none.
+#[gpui_kit::test]
+fn enter_takes_the_focused_button_of_a_question(cx: &mut TestAppContext) {
+	let s = open(cx, None, defaults());
+	let chosen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+	let ask = |cx: &mut TestAppContext| {
+		let chosen = chosen.clone();
+		with_window(&s, cx, |window, cx| {
+			rubric_app::prompts::confirm(
+				window,
+				cx,
+				"Delete",
+				"Move it to the trash?",
+				vec![
+					("Cancel", Choice::Normal),
+					("Move to Trash", Choice::Danger),
+				],
+				move |choice, _, _| chosen.borrow_mut().push(choice),
+			)
+		});
+		assert!(has_dialog(&s, cx));
+	};
+	ask(cx);
+	with_window(&s, cx, |window, cx| window.press("enter", cx));
+	ask(cx);
+	with_window(&s, cx, |window, cx| window.press("tab", cx));
+	with_window(&s, cx, |window, cx| window.press("enter", cx));
+	ask(cx);
+	with_window(&s, cx, |window, cx| window.press("escape", cx));
+	assert!(!has_dialog(&s, cx));
+	assert_eq!(*chosen.borrow(), [0, 1]);
 }

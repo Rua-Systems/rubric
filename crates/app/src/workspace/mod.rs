@@ -1026,13 +1026,22 @@ impl Workspace {
 
 	fn offer_recovery(
 		&mut self,
-		orphans: Vec<recovery::Orphan>,
+		mut orphans: Vec<recovery::Orphan>,
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
-		let names: Vec<String> = orphans
+		// A file can be in more than one ended session: keep the newest copy.
+		// Session folder names start with their start time.
+		orphans.sort_by(|a, b| a.dir.cmp(&b.dir));
+		let mut entries: Vec<recovery::Entry> = Vec::new();
+		for entry in orphans.iter().flat_map(|orphan| orphan.entries.iter()) {
+			if let Some(location) = entry.location() {
+				entries.retain(|kept| kept.location().as_ref() != Some(&location));
+			}
+			entries.push(entry.clone());
+		}
+		let names: Vec<String> = entries
 			.iter()
-			.flat_map(|orphan| orphan.entries.iter())
 			.map(|entry| {
 				entry
 					.location()
@@ -1051,17 +1060,15 @@ impl Workspace {
 			cx,
 			"Restore unsaved changes?",
 			message,
-			vec![("Discard", Choice::Danger), ("Restore", Choice::Primary)],
+			vec![("Restore", Choice::Primary), ("Discard", Choice::Danger)],
 			move |choice, window, cx| {
 				let Some(orphans) = orphans.borrow_mut().take() else {
 					return;
 				};
-				if choice == 1 {
+				if choice == 0 {
 					view.update(cx, |this, cx| {
-						for orphan in &orphans {
-							for entry in &orphan.entries {
-								this.restore(entry.clone(), window, cx);
-							}
+						for entry in &entries {
+							this.restore(entry.clone(), window, cx);
 						}
 					})
 					.ok();
@@ -1453,17 +1460,26 @@ impl Workspace {
 			}
 			TreeEvent::Deleted(location) => {
 				self.file_list = None;
-				// Open buffers stay open; saving them recreates the file.
-				for buffer in &self.buffers {
-					buffer.update(cx, |buffer, _| {
-						if buffer
+				// Tabs without changes close with their file. Tabs with
+				// unsaved changes stay open; saving them recreates the file.
+				for index in (0..self.buffers.len()).rev() {
+					let buffer = self.buffers[index].clone();
+					let (inside, dirty) = {
+						let buffer = buffer.read(cx);
+						let inside = buffer
 							.location
 							.as_ref()
-							.is_some_and(|open| open.starts_with(location))
-						{
-							buffer.disk = None;
-						}
-					});
+							.is_some_and(|open| open.starts_with(location));
+						(inside, buffer.is_dirty())
+					};
+					if !inside {
+						continue;
+					}
+					if dirty {
+						buffer.update(cx, |buffer, _| buffer.disk = None);
+					} else {
+						self.close_buffer_now(index, window, cx);
+					}
 				}
 			}
 			TreeEvent::Error(message) => self.show_notice(message.clone(), true, cx),
@@ -1578,6 +1594,24 @@ impl Workspace {
 			let editor = buffer.read(cx).editor.clone();
 			editor.update(cx, |state, cx| state.show_completions(window, cx));
 		}
+	}
+
+	/// F12, the menu and the palette: ask the active editor. The editor
+	/// itself only goes to a definition on Ctrl+click.
+	fn on_go_to_definition(
+		&mut self,
+		_: &GoToDefinition,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		let Some(buffer) = self.active_buffer() else {
+			return;
+		};
+		let focus = buffer.read(cx).editor.read(cx).focus_handle(cx);
+		if !focus.contains_focused(window, cx) {
+			focus.focus(window, cx);
+		}
+		window.dispatch_action(Box::new(gpui_kit::component::input::GoToDefinition), cx);
 	}
 
 	fn on_connect_to_host(
@@ -1746,6 +1780,27 @@ impl Workspace {
 			}))
 	}
 
+	/// Sends an editing action from the menu or the palette to the active
+	/// editor. When the editor already has focus, the action came through it
+	/// and it had nothing to do (Undo with an empty history propagates), so
+	/// sending it again would loop forever.
+	fn forward_to_editor(
+		&mut self,
+		action: Box<dyn gpui_kit::Action>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		let Some(buffer) = self.active_buffer() else {
+			return;
+		};
+		let focus = buffer.read(cx).editor.read(cx).focus_handle(cx);
+		if focus.contains_focused(window, cx) {
+			return;
+		}
+		focus.focus(window, cx);
+		window.dispatch_action(action, cx);
+	}
+
 	fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
 		let item = |text: SharedString| div().px_2().child(text);
@@ -1912,6 +1967,7 @@ impl Render for Workspace {
 			.on_action(cx.listener(Self::on_previous_tab))
 			.on_action(cx.listener(Self::on_quit))
 			.on_action(cx.listener(Self::on_show_completions))
+			.on_action(cx.listener(Self::on_go_to_definition))
 			.on_action(cx.listener(Self::on_reveal))
 			.on_action(cx.listener(Self::on_connect_to_host))
 			.on_action(cx.listener(Self::on_reconnect_host))
@@ -1969,18 +2025,10 @@ impl Render for Workspace {
 				this.tree.update(cx, |tree, cx| tree.refresh(cx));
 			}))
 			.on_action(cx.listener(|this, _: &Undo, window, cx| {
-				if let Some(buffer) = this.active_buffer() {
-					let editor = buffer.read(cx).editor.clone();
-					editor.read(cx).focus_handle(cx).focus(window, cx);
-					window.dispatch_action(Box::new(Undo), cx);
-				}
+				this.forward_to_editor(Box::new(Undo), window, cx)
 			}))
 			.on_action(cx.listener(|this, _: &Redo, window, cx| {
-				if let Some(buffer) = this.active_buffer() {
-					let editor = buffer.read(cx).editor.clone();
-					editor.read(cx).focus_handle(cx).focus(window, cx);
-					window.dispatch_action(Box::new(Redo), cx);
-				}
+				this.forward_to_editor(Box::new(Redo), window, cx)
 			}))
 			.on_drop(cx.listener(Self::on_drop))
 			.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(theme.drop_target))

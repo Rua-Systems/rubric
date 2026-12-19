@@ -145,9 +145,16 @@ impl std::fmt::Debug for CancelToken {
 	}
 }
 
-/// The version counter of one buffer. Every edit bumps it.
+/// The version counter of one buffer. A new text gets a new version.
 #[derive(Clone, Debug, Default)]
-pub struct BufferVersion(Arc<AtomicU64>);
+pub struct BufferVersion(Arc<VersionState>);
+
+#[derive(Debug, Default)]
+struct VersionState {
+	counter: AtomicU64,
+	/// Length and hash of the text the current version stands for.
+	text: Mutex<Option<(usize, u64)>>,
+}
 
 impl BufferVersion {
 	pub fn new() -> Self {
@@ -155,13 +162,76 @@ impl BufferVersion {
 	}
 
 	pub fn get(&self) -> u64 {
-		self.0.load(Ordering::SeqCst)
+		self.0.counter.load(Ordering::SeqCst)
 	}
 
 	/// Records an edit and returns the new version.
 	pub fn bump(&self) -> u64 {
-		self.0.fetch_add(1, Ordering::SeqCst) + 1
+		*self.0.text.lock() = None;
+		self.0.counter.fetch_add(1, Ordering::SeqCst) + 1
 	}
+
+	/// Records the text the buffer holds, as its length and hash, and returns
+	/// its version: a text other than the last one reported gets a new
+	/// version, the same text keeps it. The editor asks for completions while
+	/// it applies an edit, before the buffer hears of the change, so both
+	/// report the text and agree on one version whichever comes first.
+	pub fn observe(&self, fingerprint: (usize, u64)) -> u64 {
+		let mut text = self.0.text.lock();
+		if *text == Some(fingerprint) {
+			return self.get();
+		}
+		*text = Some(fingerprint);
+		self.0.counter.fetch_add(1, Ordering::SeqCst) + 1
+	}
+}
+
+/// Most menu items kept after [`refine`].
+pub const MAX_MENU_ITEMS: usize = 200;
+
+/// The menu items worth showing at `offset` in `text`, best first. An item is
+/// matched against the text it would replace (its range, or the word before
+/// the cursor): its filter text or label must hold those characters in order.
+/// Prefix matches come first, then closer matches, then the source's sort
+/// text. With nothing typed yet every item stays, in sort text order.
+/// Language servers usually answer with every member and leave this to the
+/// client.
+pub fn refine(items: Vec<CompletionItem>, text: &str, offset: usize) -> Vec<CompletionItem> {
+	let offset = text.floor_char_boundary(offset.min(text.len()));
+	let word = word_before(text, offset);
+	let mut scored: Vec<(bool, i64, usize, CompletionItem)> = items
+		.into_iter()
+		.enumerate()
+		.filter_map(|(index, item)| {
+			let typed = match &item.replace {
+				Some(range)
+					if range.start <= offset
+						&& text.is_char_boundary(range.start)
+						&& offset - range.start <= 256 =>
+				{
+					&text[range.start..offset]
+				}
+				_ => &text[word.clone()],
+			};
+			let key = item.filter_text.as_deref().unwrap_or(&item.label);
+			if typed.trim().is_empty() {
+				return Some((true, 0, index, item));
+			}
+			let score = crate::fuzzy::score(typed, key)?;
+			let prefix = key.to_lowercase().starts_with(&typed.to_lowercase());
+			Some((prefix, score, index, item))
+		})
+		.collect();
+	scored.sort_by(|a, b| {
+		let sort_key =
+			|item: &CompletionItem| item.sort_text.clone().unwrap_or_else(|| item.label.clone());
+		b.0.cmp(&a.0)
+			.then(b.1.cmp(&a.1))
+			.then_with(|| sort_key(&a.3).cmp(&sort_key(&b.3)))
+			.then(a.2.cmp(&b.2))
+	});
+	scored.truncate(MAX_MENU_ITEMS);
+	scored.into_iter().map(|(_, _, _, item)| item).collect()
 }
 
 /// Why a request produced nothing.
@@ -486,5 +556,60 @@ mod tests {
 		assert_eq!(word_before("a.b", 2), 2..2);
 		assert_eq!(word_before("", 0), 0..0);
 		assert_eq!(word_before("$el", 3), 0..3);
+	}
+
+	#[test]
+	fn the_same_text_keeps_its_version() {
+		let version = BufferVersion::new();
+		let first = version.observe((3, 7));
+		assert_eq!(version.observe((3, 7)), first);
+		let second = version.observe((4, 9));
+		assert_eq!(second, first + 1);
+		assert_eq!(version.observe((4, 9)), second);
+		assert_eq!(version.get(), second);
+		// An explicit edit always counts, even back to a text seen before.
+		assert_eq!(version.bump(), second + 1);
+		assert_eq!(version.observe((4, 9)), second + 2);
+	}
+
+	#[test]
+	fn refine_keeps_matches_for_the_typed_word_best_first() {
+		let items = [
+			"at",
+			"charAt",
+			"toString",
+			"toUpperCase",
+			"valueOf",
+			"toLocaleString",
+		]
+		.into_iter()
+		.map(|label| CompletionItem {
+			sort_text: Some("11".into()),
+			..CompletionItem::new(label)
+		})
+		.collect::<Vec<_>>();
+		let text = "message.to";
+		let labels = |items: Vec<CompletionItem>| {
+			items.into_iter().map(|item| item.label).collect::<Vec<_>>()
+		};
+		assert_eq!(
+			labels(refine(items.clone(), text, text.len())),
+			["toString", "toUpperCase", "toLocaleString"]
+		);
+		// Nothing typed after the dot: every item, in sort order.
+		assert_eq!(refine(items.clone(), "message.", 8).len(), items.len());
+		// Case does not matter, Turkish letters work, and the filter text wins.
+		let items = vec![
+			CompletionItem::new("Şehir"),
+			CompletionItem {
+				filter_text: Some("ğüş".into()),
+				..CompletionItem::new("(snippet)")
+			},
+		];
+		assert_eq!(
+			labels(refine(items.clone(), "x şe", "x şe".len())),
+			["Şehir"]
+		);
+		assert_eq!(labels(refine(items, "ğü", "ğü".len())), ["(snippet)"]);
 	}
 }

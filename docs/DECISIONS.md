@@ -81,3 +81,20 @@ Choices that the build prompt did not cover, newest last. Each entry: what was c
 - **Linux check.** A throwaway Debian 12 container ran fmt, clippy, the tests and a release build. The package list in the README is the one that container needed.
 - **Start time.** Measured as the time until the window exists (`MainWindowHandle`), five runs each. The first start of a newly built executable takes 2 to 4 seconds because Windows scans the new file; a fresh copy of the same file showed the same delay once and not again.
 
+## Window test pass
+
+The release build was driven in its real window with synthetic input (Win32 messages to Rubric's own window), on a git copy of the four-stack fixture. What it found and how it was settled:
+
+- **Completion menu while typing.** The editor asks for completions while it applies an edit, before the buffer hears of it, so the request carried the old version, the server never got the new text and the answer was dropped as outdated. `BufferVersion::observe` now ties a version to the text itself (length and hash): whoever sees a new text first bumps it, the other side gets the same number.
+- **Menu filtering.** Language servers answer with every member and leave filtering to the client, and the editor component does not filter. `completion::refine` keeps the items whose filter text or label holds the typed word in order (fuzzy, case ignored), prefix matches first, then closer matches, then the source's sort text, at most 200.
+- **Quick open ranking.** The matcher took the leftmost placement of the query, so "app" ranked `package.json` above `App.tsx`. It now finds the best placement (word starts and the file name count more, gaps count against).
+- **Undo with nothing to undo** from the menu or the palette made the workspace send the action to the editor, which passed it back, forever. An editing action that already went through the focused editor is not sent again.
+- **Dialogs and Enter.** The dialog component maps Enter to its own confirm action, which closed the dialog without choosing anything (the recovery prompt then reappeared at every start). Enter now takes the focused button, which is the first one when the dialog opens; every question puts the choice that loses nothing first (Cancel, or Restore in the recovery prompt).
+- **Tree menu and focus.** A command from the tree's context menu opened its dialog while the menu still had the focus; when the dialog closed, the focus went back to the closed menu and the keyboard did nothing until a click. Menu commands now run after the menu closes, with the focus on the tree.
+- **Deleting from the tree** closes the tabs of deleted files that have no unsaved changes. Tabs with changes stay open, and saving recreates the file.
+- **Version control folders** (`.git`, `.hg`, `.svn`) are left out of the tree, as quick open and find in project already did.
+- **Recovery** offers each file once, with the newest kept text, when several ended sessions kept the same file.
+- **F12 goes to definition.** The editor component only had Ctrl+click.
+- **Config errors** name the kind of value ("expected a number") instead of the Rust type ("expected f32").
+- **Ghost text before a closing brace.** The answer cleanup removed every trailing line break, so a suggestion accepted between `{` and `}` pulled the brace onto its last line, inside a trailing comment. A final line break (and the indent after it) now stays when text follows the cursor on the line.
+- **Shortcuts with symbols** follow the typed character: on a Turkish Q keyboard, Ctrl+/ is Ctrl+Shift+7. Kept, and noted in the README.

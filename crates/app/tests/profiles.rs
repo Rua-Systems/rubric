@@ -413,3 +413,85 @@ fn project_tools_wait_for_trust_and_trust_is_asked_again_after_a_change(cx: &mut
 		cx.update(|cx| s.workspace.read(cx).profile_trusted(cx)) == Some(false)
 	});
 }
+
+/// The fake server's log lines for one method, in order.
+fn log_lines(s: &Setup, method: &str) -> Vec<(usize, String)> {
+	let needle = format!("\"event\":\"{method}\"");
+	std::fs::read_to_string(&s.log)
+		.unwrap_or_default()
+		.lines()
+		.enumerate()
+		.filter(|(_, line)| line.contains(&needle))
+		.map(|(index, line)| (index, line.to_string()))
+		.collect()
+}
+
+/// Typing a word asks the server about the text just typed (the server gets
+/// the edit first), and the menu keeps only the items that match the word.
+/// Enter takes the first one.
+#[gpui_kit::test]
+fn typing_opens_a_menu_of_matching_items(cx: &mut TestAppContext) {
+	let s = open(cx, true, None);
+	open_file(&s, cx, "node-api/lib/greet.ts");
+	wait_until(cx, "the server to open the file", |_| {
+		!log_lines(&s, "textDocument/didOpen").is_empty()
+	});
+
+	with_window(&s, cx, |window, cx| window.input("ğü", cx));
+	// Each typed character asks again; the request after "ğü" is the one
+	// that matters (UTF-16 column 2).
+	let after_word = |s: &Setup| {
+		log_lines(s, "textDocument/completion")
+			.into_iter()
+			.find(|(_, line)| line.contains("\"character\":2"))
+	};
+	wait_until(cx, "a completion request after the word", |_| {
+		after_word(&s).is_some()
+	});
+	let (asked, _) = after_word(&s).unwrap();
+	assert!(
+		log_lines(&s, "textDocument/didChange")
+			.iter()
+			.any(|(index, line)| *index < asked && line.contains("\"text\":\"ğüexport")),
+		"the server was asked before it had the typed text:\n{}",
+		std::fs::read_to_string(&s.log).unwrap_or_default()
+	);
+	// The answer travels back from the server process.
+	let start = Instant::now();
+	while start.elapsed() < Duration::from_millis(500) {
+		cx.run_until_parked();
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	with_window(&s, cx, |window, cx| window.press("enter", cx));
+	let text = cx.update(|cx| s.workspace.read(cx).active().unwrap().read(cx).text(cx));
+	assert!(
+		text.starts_with("ğüş()"),
+		"the menu did not offer the matching item first: {text:?}"
+	);
+}
+
+/// F12 goes to the definition the server names, from the keyboard alone.
+#[gpui_kit::test]
+fn f12_goes_to_the_definition(cx: &mut TestAppContext) {
+	let s = open(cx, true, None);
+	open_file(&s, cx, "node-api/lib/greet.ts");
+	wait_until(cx, "the server to open the file", |_| {
+		!log_lines(&s, "textDocument/didOpen").is_empty()
+	});
+	with_window(&s, cx, |window, cx| window.input("ğü target ", cx));
+	let cursor = |cx: &mut TestAppContext| {
+		cx.update(|cx| {
+			let buffer = s.workspace.read(cx).active().unwrap().read(cx);
+			buffer.editor.read(cx).cursor()
+		})
+	};
+	assert_eq!(cursor(cx), "ğü target ".len());
+	with_window(&s, cx, |window, cx| window.press("f12", cx));
+	// The editor selects the name the server points at.
+	wait_until(cx, "the definition to be selected", |cx| {
+		cx.update(|cx| {
+			let buffer = s.workspace.read(cx).active().unwrap().read(cx);
+			buffer.editor.read(cx).selected_range()
+		}) == ("ğü ".len().."ğü target".len())
+	});
+}

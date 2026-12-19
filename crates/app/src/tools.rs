@@ -281,6 +281,10 @@ impl CompletionProvider for BufferTools {
 		_window: &mut Window,
 		cx: &mut App,
 	) -> Task<Result<CompletionResponse>> {
+		// The editor asks while it applies the edit, before the buffer hears of
+		// it: report the text here so the request and the server get the
+		// version of the text just typed.
+		self.version.observe(crate::buffer::fingerprint(text));
 		self.sync(text);
 		let cancel = self.completion.begin();
 		let request = self.request(text, offset, trigger.trigger_character);
@@ -298,6 +302,7 @@ impl CompletionProvider for BufferTools {
 				}
 			}
 			let index = LineIndex::new(&request.text);
+			let items = completion::refine(items, &request.text, request.offset);
 			Ok(CompletionResponse::Array(
 				items
 					.into_iter()
