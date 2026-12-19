@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Pinned exactly: gpui-kit is young and changes quickly.
+gpui-kit = { version = "=1.0.0", features = [
+	"tree-sitter",
+	"tree-sitter-bash",
+	"tree-sitter-c",
+	"tree-sitter-cpp",
+	"tree-sitter-css",
+	"tree-sitter-html",
+	"tree-sitter-javascript",
+	"tree-sitter-markdown",
+	"tree-sitter-python",
+	"tree-sitter-rust",
+	"tree-sitter-sql",
+	"tree-sitter-svelte",
+	"tree-sitter-toml",
+	"tree-sitter-tsx",
+	"tree-sitter-typescript",
+	"tree-sitter-yaml",
+] }
+# Same version and features as gpui-kit uses, to avoid a duplicate.
+lsp-types = { version = "0.97.0", features = ["proposed"] }
+anyhow = "1"
+smol = "2"
+
+# These speed up the debug application at run time (same list as gpui-kit).
+[profile.dev]
+debug = "limited"
+
+[profile.dev.package]
+resvg = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+smol = { opt-level = 3 }
+gpui = { opt-level = 3 }
+gpui_platform = { opt-level = 3 }
+tree-sitter = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
+ropey = { opt-level = 3 }
+lsp-types = { opt-level = 3 }
+
+[profile.release]
+strip = "symbols"

@@ -1,0 +1,3 @@
+# GPUI needs a larger main thread stack on Windows (same setting as gpui-kit).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:8000000"]
