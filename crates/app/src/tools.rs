@@ -5,17 +5,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope};
 use gpui_kit::{App, AppContext as _, Task, Window};
 use lsp_types::{
-	CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, Position, TextEdit,
+	CompletionContext, CompletionResponse, CompletionTextEdit, InlineCompletionContext,
+	InlineCompletionItem, InlineCompletionResponse, TextEdit,
 };
-use rubric_core::completion::{BufferVersion, RequestSlot, word_before};
+use rubric_core::ai::AiCompletion;
+use rubric_core::completion::{
+	self, BufferVersion, CompletionRequest, CompletionSource, RequestSlot, SnippetSource,
+	expand_snippet, settle, word_before,
+};
 use rubric_core::language::Language;
 use rubric_core::location::Location;
-use rubric_core::lsp::{self, Encoding, LineIndex, Server};
+use rubric_core::lsp::{self, Encoding, LineIndex, LspCompletion, Server};
 use rubric_core::profile::Snippet;
 use rubric_core::runtime;
 
@@ -30,7 +36,9 @@ struct State {
 	location: Option<Location>,
 	language: Option<Language>,
 	servers: Vec<Attached>,
-	snippets: Vec<Snippet>,
+	snippets: Option<Arc<SnippetSource>>,
+	/// AI completion, when configured and this file may be sent.
+	ai: Option<AiCompletion>,
 }
 
 /// Shared between the buffer (which reports edits) and the editor (which
@@ -39,6 +47,7 @@ pub struct BufferTools {
 	state: RefCell<State>,
 	version: BufferVersion,
 	completion: RequestSlot,
+	inline: RequestSlot,
 	hover: RequestSlot,
 	definition: RequestSlot,
 }
@@ -49,6 +58,7 @@ impl BufferTools {
 			state: RefCell::default(),
 			version,
 			completion: RequestSlot::new(),
+			inline: RequestSlot::new(),
 			hover: RequestSlot::new(),
 			definition: RequestSlot::new(),
 		})
@@ -129,7 +139,22 @@ impl BufferTools {
 	}
 
 	pub fn set_snippets(&self, snippets: Vec<Snippet>) {
-		self.state.borrow_mut().snippets = snippets;
+		self.state.borrow_mut().snippets =
+			(!snippets.is_empty()).then(|| Arc::new(SnippetSource::new(snippets)));
+	}
+
+	/// AI completion for this buffer: `None` when it is off or the file
+	/// must not be sent.
+	pub fn set_ai(&self, ai: Option<AiCompletion>) {
+		let mut state = self.state.borrow_mut();
+		if ai.is_none() {
+			self.inline.cancel();
+		}
+		state.ai = ai;
+	}
+
+	pub fn has_ai(&self) -> bool {
+		self.state.borrow().ai.is_some()
 	}
 
 	/// Sends the current text to servers that have an older version.
@@ -172,122 +197,80 @@ impl BufferTools {
 
 	pub fn has_tools(&self) -> bool {
 		let state = self.state.borrow();
-		!state.servers.is_empty() || !state.snippets.is_empty()
+		!state.servers.is_empty() || state.snippets.is_some()
 	}
 
-	fn trigger_characters(&self) -> Vec<String> {
+	/// The menu sources: the language servers, then the snippets.
+	fn sources(&self) -> Vec<Arc<dyn CompletionSource>> {
 		let state = self.state.borrow();
-		let mut characters = Vec::new();
-		for attached in &state.servers {
-			if let Some(client) = attached.server.client()
-				&& let Some(provider) = &client.capabilities().completion_provider
-			{
-				characters.extend(provider.trigger_characters.clone().unwrap_or_default());
-			}
+		let mut sources: Vec<Arc<dyn CompletionSource>> = state
+			.servers
+			.iter()
+			.map(|attached| {
+				Arc::new(LspCompletion::new(attached.server.clone())) as Arc<dyn CompletionSource>
+			})
+			.collect();
+		if let Some(snippets) = &state.snippets {
+			sources.push(snippets.clone());
 		}
-		characters
+		sources
+	}
+
+	fn request(&self, text: &Rope, offset: usize, trigger: Option<String>) -> CompletionRequest {
+		let state = self.state.borrow();
+		CompletionRequest {
+			location: state.location.clone(),
+			language: state
+				.language
+				.map(|language| language.id.to_string())
+				.unwrap_or_default(),
+			version: self.version.get(),
+			text: Arc::from(text.to_string().as_str()),
+			offset,
+			trigger,
+		}
 	}
 }
 
-/// Expands LSP snippet syntax into plain text: placeholders keep their
-/// default text, tab stops disappear. The editor component has no snippet
-/// session, so the cursor ends after the inserted text.
-pub fn expand_snippet(body: &str) -> String {
-	let mut out = String::new();
-	let chars: Vec<char> = body.chars().collect();
-	let mut i = 0;
-	while i < chars.len() {
-		match chars[i] {
-			'\\' if i + 1 < chars.len() && matches!(chars[i + 1], '$' | '}' | '\\') => {
-				out.push(chars[i + 1]);
-				i += 2;
-			}
-			'$' if i + 1 < chars.len() && chars[i + 1].is_ascii_digit() => {
-				i += 1;
-				while i < chars.len() && chars[i].is_ascii_digit() {
-					i += 1;
-				}
-			}
-			'$' if i + 1 < chars.len() && chars[i + 1] == '{' => {
-				// ${1}, ${1:default} or ${1|a,b|}.
-				let mut j = i + 2;
-				while j < chars.len() && chars[j].is_ascii_digit() {
-					j += 1;
-				}
-				let mut depth = 1;
-				let start = j;
-				let mut end = j;
-				while end < chars.len() {
-					match chars[end] {
-						'{' => depth += 1,
-						'}' => {
-							depth -= 1;
-							if depth == 0 {
-								break;
-							}
-						}
-						_ => {}
-					}
-					end += 1;
-				}
-				let inner: String = chars[start..end.min(chars.len())].iter().collect();
-				if let Some(default) = inner.strip_prefix(':') {
-					out.push_str(&expand_snippet(default));
-				} else if let Some(choices) = inner.strip_prefix('|') {
-					out.push_str(choices.split([',', '|']).next().unwrap_or_default());
-				}
-				i = end + 1;
-			}
-			c => {
-				out.push(c);
-				i += 1;
-			}
-		}
-	}
-	out
-}
-
-/// Makes an item insert exactly what it should: the editor inserts an
-/// item's text edit as is (positions in characters), and inserts an
-/// `insert_text` without replacing the typed word.
-fn normalize_item(
-	mut item: CompletionItem,
+/// Our item as the editor wants it: the editor inserts a text edit as is,
+/// with positions in characters, and has no snippet session.
+fn editor_item(
+	item: completion::CompletionItem,
+	text: &str,
 	index: &LineIndex,
-	encoding: Encoding,
-	word: (Position, Position),
-) -> CompletionItem {
-	let snippet = item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET);
-	let (range, text) = match item.text_edit.take() {
-		Some(CompletionTextEdit::Edit(edit)) => (
-			(
-				index.to_chars(edit.range.start, encoding),
-				index.to_chars(edit.range.end, encoding),
-			),
-			edit.new_text,
-		),
-		Some(CompletionTextEdit::InsertAndReplace(edit)) => (
-			(
-				index.to_chars(edit.replace.start, encoding),
-				index.to_chars(edit.replace.end, encoding),
-			),
-			edit.new_text,
-		),
-		None => (
-			word,
-			item.insert_text
-				.clone()
-				.unwrap_or_else(|| item.label.clone()),
-		),
+	offset: usize,
+) -> lsp_types::CompletionItem {
+	let replace = item.replace.unwrap_or_else(|| word_before(text, offset));
+	let insert = item.insert_text.unwrap_or_else(|| item.label.clone());
+	let insert = if item.is_snippet {
+		expand_snippet(&insert)
+	} else {
+		insert
 	};
-	let text = if snippet { expand_snippet(&text) } else { text };
-	item.text_edit = Some(CompletionTextEdit::Edit(TextEdit {
-		range: lsp_types::Range::new(range.0, range.1),
-		new_text: text,
-	}));
-	item.insert_text = None;
-	item.insert_text_format = Some(lsp_types::InsertTextFormat::PLAIN_TEXT);
-	item
+	let range = lsp_types::Range::new(
+		index.position(replace.start, Encoding::Utf32),
+		index.position(replace.end, Encoding::Utf32),
+	);
+	lsp_types::CompletionItem {
+		label: item.label,
+		kind: item
+			.kind
+			.and_then(|kind| serde_json::from_value(serde_json::Value::from(kind)).ok()),
+		detail: item.detail,
+		documentation: item.documentation.map(lsp_types::Documentation::String),
+		sort_text: item.sort_text,
+		filter_text: item.filter_text,
+		insert_text_format: Some(lsp_types::InsertTextFormat::PLAIN_TEXT),
+		text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+			range,
+			new_text: insert,
+		})),
+		..Default::default()
+	}
 }
+
+/// Used when no AI completion is configured.
+const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(300);
 
 impl CompletionProvider for BufferTools {
 	fn completions(
@@ -300,96 +283,27 @@ impl CompletionProvider for BufferTools {
 	) -> Task<Result<CompletionResponse>> {
 		self.sync(text);
 		let cancel = self.completion.begin();
-		let state = self.state.borrow();
-		let servers: Vec<_> = state
-			.servers
-			.iter()
-			.map(|attached| attached.server.clone())
-			.collect();
-		let language = state
-			.language
-			.map(|language| language.id)
-			.unwrap_or_default();
-		let snippets: Vec<Snippet> = state
-			.snippets
-			.iter()
-			.filter(|snippet| {
-				snippet.languages.is_empty() || snippet.languages.iter().any(|id| id == language)
-			})
-			.cloned()
-			.collect();
-		let uri = state
-			.location
-			.as_ref()
-			.and_then(|location| lsp::to_uri(location).ok());
-		drop(state);
-		let text = Arc::<str>::from(text.to_string().as_str());
+		let request = self.request(text, offset, trigger.trigger_character);
+		let sources = self.sources();
 		let version = self.version.clone();
-		let requested = version.get();
 		let work = runtime::spawn(async move {
-			let index = LineIndex::new(&text);
-			let word = word_before(&text, offset);
-			let word_range = (
-				index.position(word.start, Encoding::Utf32),
-				index.position(word.end, Encoding::Utf32),
-			);
-			let typed = text[word.clone()].to_lowercase();
 			let mut items = Vec::new();
-			if let Some(uri) = uri {
-				for server in servers {
-					let Some(client) = server.ready().await else {
-						continue;
-					};
-					if client.capabilities().completion_provider.is_none() {
-						continue;
-					}
-					let encoding = client.encoding();
-					let params = lsp_types::CompletionParams {
-						text_document_position: lsp_types::TextDocumentPositionParams {
-							text_document: lsp_types::TextDocumentIdentifier { uri: uri.clone() },
-							position: index.position(offset, encoding),
-						},
-						work_done_progress_params: Default::default(),
-						partial_result_params: Default::default(),
-						context: Some(trigger.clone()),
-					};
-					let answer = client
-						.request::<lsp_types::request::Completion>(params, Some(&cancel))
-						.await;
-					let list = match answer {
-						Ok(Some(CompletionResponse::Array(items))) => items,
-						Ok(Some(CompletionResponse::List(list))) => list.items,
-						Ok(None) => Vec::new(),
-						Err(err) => {
-							log::debug!("{}: completion failed: {err}", client.name());
-							Vec::new()
-						}
-					};
-					items.extend(
-						list.into_iter()
-							.map(|item| normalize_item(item, &index, encoding, word_range)),
-					);
+			for source in sources {
+				let answer = source.complete(request.clone(), cancel.clone());
+				match settle(answer, &cancel, &version, request.version).await {
+					Ok(Ok(found)) => items.extend(found),
+					Ok(Err(err)) => log::debug!("{}: completion failed: {err:#}", source.name()),
+					// Cancelled or outdated: the editor asks again.
+					Err(_) => return Ok(CompletionResponse::Array(Vec::new())),
 				}
 			}
-			if !typed.is_empty() {
-				for snippet in snippets {
-					if snippet.prefix.to_lowercase().starts_with(&typed) {
-						let item = CompletionItem {
-							label: snippet.prefix.clone(),
-							kind: Some(lsp_types::CompletionItemKind::SNIPPET),
-							detail: Some(snippet.description.clone()),
-							insert_text: Some(snippet.body.clone()),
-							insert_text_format: Some(lsp_types::InsertTextFormat::SNIPPET),
-							..Default::default()
-						};
-						items.push(normalize_item(item, &index, Encoding::Utf32, word_range));
-					}
-				}
-			}
-			if cancel.is_cancelled() || version.get() != requested {
-				return Ok(CompletionResponse::Array(Vec::new()));
-			}
-			Ok(CompletionResponse::Array(items))
+			let index = LineIndex::new(&request.text);
+			Ok(CompletionResponse::Array(
+				items
+					.into_iter()
+					.map(|item| editor_item(item, &request.text, &index, offset))
+					.collect(),
+			))
 		});
 		cx.background_spawn(work)
 	}
@@ -398,9 +312,16 @@ impl CompletionProvider for BufferTools {
 		if !self.has_tools() || new_text.is_empty() {
 			return false;
 		}
+		let language = self
+			.state
+			.borrow()
+			.language
+			.map(|language| language.id)
+			.unwrap_or_default();
 		if self
-			.trigger_characters()
+			.sources()
 			.iter()
+			.flat_map(|source| source.trigger_characters(language))
 			.any(|trigger| new_text.ends_with(trigger.as_str()))
 		{
 			return true;
@@ -408,6 +329,45 @@ impl CompletionProvider for BufferTools {
 		new_text
 			.chars()
 			.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+	}
+
+	fn inline_completion_debounce(&self) -> Duration {
+		self.state
+			.borrow()
+			.ai
+			.as_ref()
+			.map(AiCompletion::debounce)
+			.unwrap_or(DEFAULT_DEBOUNCE)
+	}
+
+	fn inline_completion(
+		&self,
+		text: &Rope,
+		offset: usize,
+		_trigger: InlineCompletionContext,
+		_window: &mut Window,
+		cx: &mut App,
+	) -> Task<Result<InlineCompletionResponse>> {
+		let Some(ai) = self.state.borrow().ai.clone() else {
+			return Task::ready(Ok(InlineCompletionResponse::Array(Vec::new())));
+		};
+		let cancel = self.inline.begin();
+		let request = self.request(text, offset, None);
+		let version = self.version.clone();
+		cx.background_spawn(runtime::spawn(async move {
+			let answer = ai.inline(request.clone(), cancel.clone());
+			let items = match settle(answer, &cancel, &version, request.version).await {
+				Ok(Ok(Some(text))) => vec![InlineCompletionItem {
+					insert_text: text,
+					filter_text: None,
+					range: None,
+					command: None,
+					insert_text_format: None,
+				}],
+				_ => Vec::new(),
+			};
+			Ok(InlineCompletionResponse::Array(items))
+		}))
 	}
 }
 
@@ -547,23 +507,5 @@ fn link(location: lsp_types::Location) -> lsp_types::LocationLink {
 		target_uri: location.uri,
 		target_range: location.range,
 		target_selection_range: location.range,
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn snippets_expand_to_their_default_text() {
-		assert_eq!(
-			expand_snippet("const [${1:value}, set${2:Value}] = useState(${3});$0"),
-			"const [value, setValue] = useState();"
-		);
-		assert_eq!(
-			expand_snippet("a ${1|x,y|} \\$5 ${2:outer ${3:inner}}"),
-			"a x $5 outer inner"
-		);
-		assert_eq!(expand_snippet("ğüş($1)"), "ğüş()");
 	}
 }

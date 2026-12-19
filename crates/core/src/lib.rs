@@ -1,5 +1,6 @@
 //! Rubric core. Everything here works without a window, so it is tested
 //! without one.
+pub mod ai;
 pub mod brackets;
 pub mod comment;
 pub mod completion;

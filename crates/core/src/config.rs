@@ -227,7 +227,16 @@ fn validate(config: &Config) -> Result<(), String> {
 				config.ai.format
 			));
 		}
+		crate::ai::endpoint::check(&config.ai.endpoint).map_err(|err| err.to_string())?;
+		if config.ai.api_key_env.contains(char::is_whitespace)
+			|| config.ai.api_key_env.contains('=')
+		{
+			return Err(
+				"ai.api_key_env must be the name of an environment variable, not the key".into(),
+			);
+		}
 	}
+	crate::ai::Policy::new(&config.ai.exclude).map_err(|err| format!("{err:#}"))?;
 	Ok(())
 }
 

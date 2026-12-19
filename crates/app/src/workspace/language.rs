@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
+use rubric_core::ai::{AiCompletion, AiStatus, Policy};
 use rubric_core::config::LspServerConfig;
 use rubric_core::fs::{CommandSpec, FileSystem};
 use rubric_core::location::{Host, Location};
@@ -60,6 +61,9 @@ pub(super) struct Tools {
 	pub statuses: HashMap<ServerKey, ServerStatus>,
 	pub output: Entity<OutputPanel>,
 	pub output_visible: bool,
+	/// AI completion, when configured, and which files it may see.
+	ai: Option<AiCompletion>,
+	ai_policy: Arc<Policy>,
 }
 
 impl Tools {
@@ -88,6 +92,8 @@ impl Tools {
 				statuses: HashMap::new(),
 				output,
 				output_visible: false,
+				ai: None,
+				ai_policy: Arc::new(Policy::new(&[]).expect("no patterns")),
 			},
 			events,
 		)
@@ -128,6 +134,51 @@ impl Workspace {
 			},
 		);
 		self._subscriptions.push(subscription);
+	}
+
+	/// Sets up AI completion from the config. Off unless the config turns
+	/// it on; the key comes from the environment variable it names.
+	pub(super) fn configure_ai(&mut self, cx: &mut Context<Self>) {
+		self.tools.ai = None;
+		let config = &self.config.ai;
+		match Policy::new(&config.exclude) {
+			Ok(policy) => self.tools.ai_policy = Arc::new(policy),
+			Err(err) => {
+				self.show_notice(format!("AI completion is off: {err:#}"), true, cx);
+				return;
+			}
+		}
+		match AiCompletion::from_config(config, |name| std::env::var(name).ok()) {
+			Ok(ai) => self.tools.ai = ai,
+			Err(err) => self.show_notice(format!("AI completion is off: {err:#}"), true, cx),
+		}
+	}
+
+	/// The AI item of the status bar: `None` when AI completion is off.
+	pub(super) fn ai_summary(&self, cx: &gpui_kit::App) -> Option<(SharedString, bool)> {
+		let ai = self.tools.ai.as_ref()?;
+		if let AiStatus::Failed(message) = ai.status() {
+			let short: String = message.chars().take(48).collect();
+			return Some((format!("AI: {short}").into(), true));
+		}
+		let excluded = self
+			.active_buffer()
+			.is_some_and(|buffer| !buffer.read(cx).tools.has_ai());
+		Some((
+			if excluded {
+				"AI: off for this file"
+			} else {
+				"AI"
+			}
+			.into(),
+			false,
+		))
+	}
+
+	/// Whether the active buffer gets AI suggestions, for tests.
+	pub fn ai_active(&self, cx: &gpui_kit::App) -> bool {
+		self.active_buffer()
+			.is_some_and(|buffer| buffer.read(cx).tools.has_ai())
 	}
 
 	/// The profile of the active buffer.
@@ -253,6 +304,9 @@ impl Workspace {
 			(buffer.id, buffer.location.clone(), buffer.language)
 		};
 		let Some(location) = location else {
+			// Untitled text: only the private key check applies.
+			let ai = self.tools.ai.clone();
+			buffer.read(cx).tools.set_ai(ai);
 			self.tools.buffers.insert(id, None);
 			return;
 		};
@@ -270,12 +324,29 @@ impl Workspace {
 		let profiles = self.tools.profiles.clone();
 		let overrides = self.config.profile_overrides.clone();
 		let user_servers = self.config.lsp.clone();
+		let ai = self.tools.ai.clone();
+		let policy = self.tools.ai_policy.clone();
+		let project = self
+			.root(cx)
+			.filter(|project| location.starts_with(project));
+		// Nothing is sent until the policy has looked at the file.
+		buffer.read(cx).tools.set_ai(None);
 		cx.spawn_in(window, async move |this, cx| {
 			let found = {
 				let fs = fs.clone();
 				let location = location.clone();
 				let root = root.clone();
 				runtime::spawn(async move {
+					let ai = match ai {
+						Some(ai)
+							if policy
+								.allows(fs.as_ref(), &location, project.as_ref())
+								.await =>
+						{
+							Some(ai)
+						}
+						_ => None,
+					};
 					let active = detector
 						.detect(fs.as_ref(), &location, &root, &profiles, &overrides)
 						.await;
@@ -305,11 +376,11 @@ impl Workspace {
 							dir = current.parent();
 						}
 					}
-					Ok((active, marker_roots))
+					Ok((active, marker_roots, ai))
 				})
 				.await
 			};
-			let Ok((active, marker_roots)) = found else {
+			let Ok((active, marker_roots, ai)) = found else {
 				return;
 			};
 			this.update_in(cx, |this, _, cx| {
@@ -354,6 +425,7 @@ impl Workspace {
 					let text = buffer.editor.read(cx).text().clone();
 					buffer.tools.set_servers(servers.clone(), &text);
 					buffer.tools.set_snippets(snippets);
+					buffer.tools.set_ai(ai);
 					if servers.is_empty() {
 						buffer.clear_diagnostics(cx);
 					}

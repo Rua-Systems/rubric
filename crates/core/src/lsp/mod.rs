@@ -1,12 +1,14 @@
 //! Language servers: the client, the servers by project, and the
 //! conversions between our text positions and the protocol's.
 pub mod client;
+pub mod completion;
 pub mod manager;
 pub mod position;
 pub mod transport;
 pub mod uri;
 
 pub use client::{LspClient, RequestError, ServerMessage};
+pub use completion::LspCompletion;
 pub use manager::{
 	LspManager, ManagerEvent, RestartPolicy, Server, ServerKey, ServerSpec, ServerStatus,
 };

@@ -177,6 +177,7 @@ impl Workspace {
 			_subscriptions: subscriptions,
 		};
 		this.start_tools(lsp_events, window, cx);
+		this.configure_ai(cx);
 		this.sidebar_visible = this.config.editor.show_sidebar;
 		if let Some(path) = startup.path {
 			this.open_path(path, window, cx);
@@ -834,7 +835,11 @@ impl Workspace {
 		if in_profiles
 			|| matches!(
 				name,
-				"package.json" | "angular.json" | "svelte.config.js" | "svelte.config.ts"
+				"package.json"
+					| "angular.json"
+					| "svelte.config.js"
+					| "svelte.config.ts"
+					| ".gitignore"
 			) {
 			self.reload_profiles(window, cx);
 		} else if let Some(buffer) = self
@@ -1167,7 +1172,8 @@ impl Workspace {
 		if self.config_error.is_none() {
 			self.show_notice("Config reloaded.", false, cx);
 		}
-		// Language servers and profile overrides may have changed.
+		// Language servers, profile overrides and AI may have changed.
+		self.configure_ai(cx);
 		self.reload_profiles(window, cx);
 		cx.notify();
 	}
@@ -1818,6 +1824,12 @@ impl Workspace {
 					})
 			})
 			.children(self.server_summary(cx).map(item))
+			.children(self.ai_summary(cx).map(|(label, failed)| {
+				div()
+					.px_2()
+					.when(failed, |this| this.text_color(theme.warning))
+					.child(label)
+			}))
 			.children(self.config_error.as_ref().map(|error| {
 				let text: SharedString = match error.line {
 					Some(line) => format!("Config error, line {line}: {}", error.message),

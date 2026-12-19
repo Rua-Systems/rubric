@@ -45,3 +45,11 @@ The tests drive the same views in headless windows.
 - [ ] A language server on a remote host (over SSH) starts on the remote machine and shows diagnostics.
 - [ ] Quit Rubric while servers run: no `node` processes stay behind.
 
+## AI completion
+
+- [ ] With a local Ollama (`[ai] enabled = true`, `endpoint = "http://localhost:11434/api/generate"`, `model = "qwen2.5-coder:1.5b"`), typing in a TypeScript file shows gray ghost text after a short pause. Tab accepts it, Escape dismisses it, typing on replaces it.
+- [ ] With an HTTPS endpoint and a key in the variable named by `api_key_env`, suggestions arrive. Removing the variable and reloading the config shows "AI: the environment variable ... is not set" in the status bar.
+- [ ] `.env`, a gitignored file and a file matching `ai.exclude` show "AI: off for this file" and never get suggestions.
+- [ ] With the completion menu open (Ctrl+Space), no ghost text appears.
+- [ ] Turning the network off shows the failure in the status bar; the editor stays responsive.
+
