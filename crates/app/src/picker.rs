@@ -5,10 +5,11 @@ use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::{
 	Action, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-	SharedString, Styled as _, Window, div,
+	SharedString, Styled as _, Window, div, px,
 };
 use rubric_core::fuzzy;
 use rubric_core::location::Location;
+use rubric_core::markdown::Heading;
 
 use crate::actions::PaletteEntry;
 
@@ -22,6 +23,8 @@ pub enum Pick {
 	Command(Box<dyn Action>),
 	/// An SSH alias or a typed `user@host:port`.
 	Host(String),
+	/// The byte offset of a heading.
+	Heading(usize),
 }
 
 enum Kind {
@@ -34,6 +37,8 @@ enum Kind {
 	Commands(Vec<PaletteEntry>),
 	/// Aliases from `~/.ssh/config`; the typed text is offered too.
 	Hosts(Vec<String>),
+	/// The headings of a Markdown file.
+	Headings(Vec<Heading>),
 }
 
 pub struct Picker {
@@ -105,6 +110,21 @@ impl Picker {
 		this
 	}
 
+	pub fn headings(
+		headings: Vec<Heading>,
+		on_pick: impl Fn(Pick, &mut Window, &mut App) + 'static,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		Self {
+			state: cx.new(|cx| CommandState::new(window, cx)),
+			kind: Kind::Headings(headings),
+			query: String::new(),
+			shown: Vec::new(),
+			on_pick: Rc::new(on_pick),
+		}
+	}
+
 	/// The typed host, when it is not one of the shown aliases.
 	fn typed_host(&self) -> Option<String> {
 		let Kind::Hosts(aliases) = &self.kind else {
@@ -141,7 +161,7 @@ impl Picker {
 				self.shown =
 					fuzzy::rank(&self.query, aliases.iter().map(String::as_str), MAX_SHOWN);
 			}
-			Kind::Commands(_) => {}
+			Kind::Commands(_) | Kind::Headings(_) => {}
 		}
 	}
 
@@ -163,6 +183,12 @@ impl Picker {
 					return;
 				};
 				Pick::Command(entry.action.boxed_clone())
+			}
+			Kind::Headings(headings) => {
+				let Some(heading) = headings.get(row) else {
+					return;
+				};
+				Pick::Heading(heading.offset)
 			}
 			Kind::Hosts(aliases) => match self.shown.get(row) {
 				Some(index) => Pick::Host(aliases[*index].clone()),
@@ -226,6 +252,14 @@ fn command_row(entry: &PaletteEntry) -> CommandItem {
 		})
 }
 
+fn heading_row(heading: &Heading) -> CommandItem {
+	let text: SharedString = heading.text.clone().into();
+	let indent = px(f32::from(heading.level - 1) * 14.);
+	CommandItem::new()
+		.label(text.clone())
+		.child(move |_, _| div().pl(indent).child(text.clone()))
+}
+
 impl Render for Picker {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let view = cx.entity().downgrade();
@@ -278,6 +312,10 @@ impl Render for Picker {
 			Kind::Commands(entries) => command
 				.placeholder("Run a command")
 				.items(entries.iter().map(command_row).collect::<Vec<_>>())
+				.into_any_element(),
+			Kind::Headings(headings) => command
+				.placeholder("Go to heading")
+				.items(headings.iter().map(heading_row).collect::<Vec<_>>())
 				.into_any_element(),
 			Kind::Hosts(aliases) => {
 				let mut items: Vec<CommandItem> = self

@@ -870,7 +870,8 @@ impl Workspace {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
-		self.open_location_then(location, window, cx, move |_, buffer, window, cx| {
+		self.open_location_then(location, window, cx, move |this, buffer, window, cx| {
+			this.reveal_editor(false, window, cx);
 			let editor = buffer.read(cx).editor.clone();
 			editor.update(cx, |state, cx| {
 				let text = state.text().to_string();

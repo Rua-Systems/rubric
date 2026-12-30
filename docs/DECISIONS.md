@@ -98,3 +98,13 @@ The release build was driven in its real window with synthetic input (Win32 mess
 - **Config errors** name the kind of value ("expected a number") instead of the Rust type ("expected f32").
 - **Ghost text before a closing brace.** The answer cleanup removed every trailing line break, so a suggestion accepted between `{` and `}` pulled the brace onto its last line, inside a trailing comment. A final line break (and the indent after it) now stays when text follows the cursor on the line.
 - **Shortcuts with symbols** follow the typed character: on a Turkish Q keyboard, Ctrl+/ is Ctrl+Shift+7. Kept, and noted in the README.
+
+## Markdown preview
+
+- **No web view.** The preview uses gpui-kit's own Markdown text view, so it starts with the window, adds no browser process and cannot run scripts from a document. The price is that raw HTML is supported only in part.
+- **Formulas** are drawn by RaTeX (KaTeX's layout in Rust, fonts embedded) and **diagrams** by mermaid-rs-renderer, both pinned. Both give SVG, which GPUI's own renderer turns into bitmaps. Mermaid's layout is a reimplementation, so a diagram can look different from GitHub's. The Mermaid crate keeps a font cache in `$XDG_CACHE_HOME/mmdr` or `$HOME/.cache/mmdr` when one of these variables is set.
+- **Money is not math.** `$` follows GitHub's rule: no space inside the dollars and no digit after the closing one, so "costs $5 and $10" stays text.
+- **Documents are not trusted.** Formulas and diagrams have size limits and five seconds per update. Files whose name is not an image's are not read as images, SVGs that refer to other files are refused, and so are network paths (`\\server\share`), because Windows sends the user's credentials to the server when it looks at one. Links with schemes other than web and mail are refused.
+- **Web images are off by default**, to keep the promise that an empty config opens no network connection, and because an image can tell its server who reads the document. The button allows them for one preview until it is closed.
+- **`.mdx` is read as plain Markdown.** Its components are shown as text. Emoji shortcodes (`:smile:`) stay text too.
+- **Explorer's menu is a script** (`tools/explorer-menu.ps1`), since there is no installer. It works on a copy of the program, so a rebuild or `cargo clean` does not break the menu. Folder paths are passed as `"%V\."`: a drive's path ends with a backslash, which would escape the closing quote. An entry in the first level of the Windows 11 menu needs a signed package and was left out.

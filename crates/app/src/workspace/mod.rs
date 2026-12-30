@@ -1,5 +1,6 @@
 //! The window's root view: sidebar, tabs, editor, panels and status bar.
 mod language;
+mod previews;
 mod ssh;
 
 use std::collections::HashMap;
@@ -32,6 +33,7 @@ use crate::buffer::{Buffer, BufferEvent, BufferInit};
 use crate::file_tree::{FileTree, TreeEvent};
 use crate::find_bar::{FindBar, FindBarEvent};
 use crate::picker::{Pick, Picker};
+use crate::preview::Mode;
 use crate::project_search::{ProjectSearch, ProjectSearchEvent};
 use crate::prompts::{self, Choice};
 use crate::remote::{self, UiPrompter};
@@ -81,6 +83,7 @@ pub struct Workspace {
 	connecting: Option<String>,
 	/// Profiles, trust, language servers and the output panel.
 	tools: language::Tools,
+	previews: previews::Previews,
 	_subscriptions: Vec<Subscription>,
 }
 
@@ -115,6 +118,7 @@ impl Workspace {
 			cx.observe_window_activation(window, |this, window, cx| {
 				if window.is_window_active() {
 					this.check_disk_changes(window, cx);
+					this.check_preview_images(cx);
 				}
 			}),
 		];
@@ -174,6 +178,7 @@ impl Workspace {
 			prompter: Arc::new(prompter),
 			connecting: None,
 			tools,
+			previews: previews::Previews::new(cx),
 			_subscriptions: subscriptions,
 		};
 		this.start_tools(lsp_events, window, cx);
@@ -358,6 +363,7 @@ impl Workspace {
 		};
 		self.buffers.insert(index, buffer.clone());
 		self.activate(index, window, cx);
+		self.preview_on_open(&buffer, window, cx);
 		buffer
 	}
 
@@ -374,7 +380,7 @@ impl Workspace {
 		let location = buffer.read(cx).location.clone();
 		self.tree
 			.update(cx, |tree, cx| tree.select(location.as_ref(), cx));
-		editor.read(cx).focus_handle(cx).focus(window, cx);
+		self.focus_editor(window, cx);
 		self.update_title(window, cx);
 		cx.notify();
 	}
@@ -504,6 +510,7 @@ impl Workspace {
 		});
 		self.buffer_subscriptions.remove(&id);
 		self.tools.buffers.remove(&id);
+		self.previews.close(id);
 		if self.buffers.is_empty() {
 			self.active = None;
 			self.find_bar.update(cx, |bar, cx| bar.set_target(None, cx));
@@ -723,6 +730,8 @@ impl Workspace {
 							cx,
 						)
 					});
+					// Reloading focuses the editor, which a preview may hide.
+					this.focus_preview(window, cx);
 				}
 				Ok(_) => {
 					this.show_notice(format!("{location} is no longer a text file."), true, cx)
@@ -1181,6 +1190,7 @@ impl Workspace {
 		}
 		// Language servers, profile overrides and AI may have changed.
 		self.configure_ai(cx);
+		self.configure_previews(window, cx);
 		self.reload_profiles(window, cx);
 		cx.notify();
 	}
@@ -1188,6 +1198,7 @@ impl Workspace {
 	// ----- editing commands -----
 
 	fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.reveal_editor(true, window, cx);
 		let Some(buffer) = self.active_buffer().cloned() else {
 			return;
 		};
@@ -1225,6 +1236,7 @@ impl Workspace {
 	}
 
 	fn go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.reveal_editor(false, window, cx);
 		let Some(buffer) = self.active_buffer().cloned() else {
 			return;
 		};
@@ -1285,6 +1297,7 @@ impl Workspace {
 	// ----- panels and pickers -----
 
 	fn open_find_bar(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+		self.reveal_editor(true, window, cx);
 		let Some(buffer) = self.active_buffer() else {
 			return;
 		};
@@ -1302,7 +1315,11 @@ impl Workspace {
 		cx.notify();
 	}
 
+	/// Focuses what the active tab shows: the editor or its preview.
 	fn focus_editor(&self, window: &mut Window, cx: &mut App) {
+		if self.focus_preview(window, cx) {
+			return;
+		}
 		match self.active_buffer() {
 			Some(buffer) => buffer
 				.read(cx)
@@ -1349,7 +1366,8 @@ impl Workspace {
 					location.clone(),
 					window,
 					cx,
-					move |_, buffer, window, cx| {
+					move |this, buffer, window, cx| {
+						this.reveal_editor(false, window, cx);
 						Self::select_on_line(&buffer, line, column, len, window, cx);
 					},
 				);
@@ -1590,6 +1608,7 @@ impl Workspace {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
+		self.reveal_editor(true, window, cx);
 		if let Some(buffer) = self.active_buffer() {
 			let editor = buffer.read(cx).editor.clone();
 			editor.update(cx, |state, cx| state.show_completions(window, cx));
@@ -1604,6 +1623,9 @@ impl Workspace {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
+		if self.preview_mode(cx) == Mode::Full {
+			return;
+		}
 		let Some(buffer) = self.active_buffer() else {
 			return;
 		};
@@ -1690,15 +1712,13 @@ impl Workspace {
 	// ----- rendering -----
 
 	fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-		let theme = cx.theme();
-		h_flex()
+		let theme = cx.theme().clone();
+		let tabs = h_flex()
 			.id("tabs")
-			.h(px(34.))
-			.flex_none()
+			.flex_1()
+			.min_w_0()
+			.h_full()
 			.overflow_x_scroll()
-			.bg(theme.tab_bar)
-			.border_b_1()
-			.border_color(theme.border)
 			.children(self.buffers.iter().enumerate().map(|(index, buffer)| {
 				let buffer = buffer.read(cx);
 				let active = Some(index) == self.active;
@@ -1777,7 +1797,15 @@ impl Workspace {
 						MouseButton::Middle,
 						cx.listener(move |this, _, window, cx| this.close_tab(index, window, cx)),
 					)
-			}))
+			}));
+		h_flex()
+			.h(px(34.))
+			.flex_none()
+			.bg(theme.tab_bar)
+			.border_b_1()
+			.border_color(theme.border)
+			.child(tabs)
+			.children(self.render_preview_buttons(cx))
 	}
 
 	/// Sends an editing action from the menu or the palette to the active
@@ -1790,6 +1818,10 @@ impl Workspace {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
+		if self.preview_mode(cx) == Mode::Full {
+			self.reveal_editor_for(action, window, cx);
+			return;
+		}
 		let Some(buffer) = self.active_buffer() else {
 			return;
 		};
@@ -2020,6 +2052,15 @@ impl Render for Workspace {
 			)
 			.on_action(cx.listener(|this, _: &GoToLine, window, cx| this.go_to_line(window, cx)))
 			.on_action(cx.listener(|this, _: &OpenConfig, window, cx| this.open_config(window, cx)))
+			.on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
+				this.toggle_preview(Mode::Full, window, cx)
+			}))
+			.on_action(cx.listener(|this, _: &TogglePreviewToSide, window, cx| {
+				this.toggle_preview(Mode::Side, window, cx)
+			}))
+			.on_action(
+				cx.listener(|this, _: &GoToHeading, window, cx| this.pick_heading(window, cx)),
+			)
 			.on_action(cx.listener(|this, _: &RefreshTree, _, cx| {
 				this.file_list = None;
 				this.tree.update(cx, |tree, cx| tree.refresh(cx));
@@ -2072,18 +2113,17 @@ impl Render for Workspace {
 									.text_color(cx.theme().warning)
 									.child(text)
 							}))
-							.child(div().flex_1().min_h_0().when_some(active, |this, buffer| {
+							.child(div().flex_1().min_h_0().when_some(active, |div, buffer| {
 								let editor = buffer.read(cx).editor.clone();
 								// The element sets the read-only state on every frame.
 								let read_only = buffer.read(cx).read_only.is_some();
-								this.child(
-									Editor::new(&editor)
-										.readonly(read_only)
-										.bordered(false)
-										.size_full()
-										.font_family(editor_font.clone())
-										.text_size(font_size),
-								)
+								let editor = Editor::new(&editor)
+									.readonly(read_only)
+									.bordered(false)
+									.size_full()
+									.font_family(editor_font.clone())
+									.text_size(font_size);
+								div.child(self.render_content(&buffer, editor, cx))
 							}))
 							.when(self.search_visible, |this| {
 								this.child(

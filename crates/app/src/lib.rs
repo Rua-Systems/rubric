@@ -7,6 +7,7 @@ pub mod file_tree;
 pub mod find_bar;
 pub mod output;
 pub mod picker;
+pub mod preview;
 pub mod project_search;
 pub mod prompts;
 pub mod remote;

@@ -48,6 +48,17 @@ Callers ask the workspace for the file system of a location's host, and never br
 
 Actions (`actions.rs`) are GPUI actions bound to keys in the `Workspace` key context. The command palette lists the same actions plus the active profile's named commands.
 
+## Markdown preview
+
+`rubric_core::markdown` knows the document, without a UI:
+
+- `drawings` finds the formulas and diagrams, `headings` the outline with GitHub's slugs, `resolve_link` decides what a link or image points to (a place in the document, a file on the document's host, the web, or refused).
+- `drawing` turns LaTeX (RaTeX) and Mermaid (mermaid-rs-renderer) into SVG, on its own thread with a time limit. `image` reads, fetches and checks image files.
+
+`rubric_app::preview::Preview` is one view per buffer, around the text view of gpui-kit. `extensions.rs` adds formulas, diagrams, frontmatter and alerts to it; `media.rs` holds the bitmaps. An edit is followed after 200 ms: the drawings that are new are made first, in the background, then text and drawings appear together. `workspace/previews.rs` holds the mode of each buffer (editor, side, preview). The buffer's editor stays the only owner of the text; a task click in the preview is an edit there.
+
+In the preview-only mode the editor is not in the window, so the preview takes the focus. Commands that need the editor (find, go to line, undo) bring it back beside the preview first.
+
 ## Completion
 
 One interface serves the completion menu and ghost text: `rubric_core::completion::CompletionSource`.
@@ -112,4 +123,5 @@ The workspace attaches servers to each buffer from the user's `[lsp.*]` config a
 - `crates/core/tests/ai.rs`: AI completion against the mock endpoint.
 - `crates/core/src/ssh/tests.rs`: SSH and SFTP against the in-process server.
 - `crates/app/tests/gates.rs`: the Phase 1 foundation gates.
+- `crates/app/tests/markdown.rs`: the Markdown preview end to end.
 - `crates/app/tests/workspace.rs`, `remote.rs`, `profiles.rs`, `ai.rs`: the editor window end to end.

@@ -7,6 +7,8 @@ Rubric is a small, fast, open source code editor for Windows and Linux. By defau
 - **Profiles:** in one window, each subfolder gets the tools of its own stack (Angular, React, SvelteKit, Node.js), switching with the active file.
 - **AI completion:** optional ghost text from an HTTP endpoint you configure.
 
+Markdown files also have a [preview](#markdown-preview), beside the editor or in its place.
+
 With an empty config Rubric starts no language server, opens no network connection and runs no background service.
 
 "Rubric" is a working name. The display name lives in one constant, `APP_NAME` in `crates/core/src/lib.rs`.
@@ -42,6 +44,18 @@ rubric path/to/file.rs # one file
 
 You can also open files and folders from the File menu or by dragging them onto the window.
 
+### Right-click menu on Windows
+
+After a release build, this adds "Open with Rubric" ("Rubric ile aç" on a Turkish Windows) to folders, to the empty space in a folder, to drives and to Markdown files:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\explorer-menu.ps1
+```
+
+It needs no administrator rights. It copies the program to `%LOCALAPPDATA%\Programs\Rubric` and writes only to the current user's registry. Run it again after a new build to update the copy, with Rubric closed. `-Remove` takes everything out again.
+
+On Windows 11 the entry is under "Show more options"; Shift+right-click opens that menu directly. To open Markdown files in Rubric with a double click, right-click one, choose Open with, Choose another app, Rubric, Always. Windows lets only the user set that.
+
 ### Keys
 
 | Key | Command |
@@ -59,6 +73,9 @@ You can also open files and folders from the File menu or by dragging them onto 
 | F12, Ctrl+click | Go to definition |
 | Ctrl+Space | Completions |
 | Shift+Alt+F | Format document |
+| Ctrl+Shift+V | Markdown preview in place of the editor, and back |
+| Ctrl+K V | Markdown preview beside the editor, and back |
+| Ctrl+Shift+O | Go to a heading (Markdown) |
 | Ctrl+B | Show or hide the sidebar |
 | Ctrl+, | Open the config file |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
@@ -66,6 +83,21 @@ You can also open files and folders from the File menu or by dragging them onto 
 Shortcuts follow the character a key types, not its position, so on other keyboard layouts a shortcut with a symbol is pressed the way that symbol is typed.
 
 Everything else (connect to host, trust folder, run a profile command, toggle the output panel) is in the command palette.
+
+## Markdown preview
+
+For `.md`, `.markdown` and `.mdx` files (`.mdx` is read as plain Markdown). The preview follows the text as you type, and the editor and the preview beside it scroll together.
+
+- GitHub's Markdown: tables, task lists, footnotes, strikethrough, links, and alerts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`).
+- Code blocks with syntax colors and a copy button.
+- LaTeX formulas: `$...$`, `$$...$$` and ` ```math ` blocks.
+- Mermaid diagrams in ` ```mermaid ` blocks.
+- YAML frontmatter.
+- Images from the document's folder, also on an SSH host. Images from the web are loaded only after you click "Load images" or set `web_images = true`, and only over HTTPS.
+- A click on a task's box changes the text in the editor.
+- Links to other files open in Rubric (`#heading` and `#L12` work), and web links open in the browser.
+
+Everything is drawn inside Rubric. There is no web view, no JavaScript runs and nothing is sent anywhere. Raw HTML is supported only in part.
 
 ## Languages
 
@@ -90,6 +122,13 @@ tab_width = 4           # 1 to 16
 insert_spaces = true    # for files whose indentation cannot be detected
 soft_wrap = false
 show_sidebar = true
+
+# The Markdown preview.
+[preview]
+open = "editor"         # how Markdown files open: "editor", "side" or "preview"
+font_size = 15.0
+scroll_sync = true      # the editor and the preview scroll together
+web_images = false      # load images from the web without asking
 
 # A language server. It starts when the first file of one of its languages
 # opens, once per host, project folder and server.
@@ -166,7 +205,7 @@ Measured on a laptop (Windows 11, Core i7-14650HX, 16 GB RAM, release build):
 | Typing in a 100,000 line file, work per frame | 1.5 ms median, 2.3 ms p95 |
 | Opening a 100,000 line file, to first frame | 0.40 s |
 
-Typing was measured with `cargo run --release -p rubric-app --example large_file_bench -- --bench --no-folding` (the editor component with Rubric's settings, without language servers).
+These figures are from before the Markdown preview was added. Typing was measured with `cargo run --release -p rubric-app --example large_file_bench -- --bench --no-folding` (the editor component with Rubric's settings, without language servers).
 
 ## Documents
 

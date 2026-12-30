@@ -23,6 +23,7 @@ pub fn config_path() -> Option<PathBuf> {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
 	pub editor: EditorConfig,
+	pub preview: PreviewConfig,
 	/// Language servers by name.
 	pub lsp: BTreeMap<String, LspServerConfig>,
 	pub ai: AiConfig,
@@ -54,6 +55,42 @@ impl Default for EditorConfig {
 			insert_spaces: true,
 			soft_wrap: false,
 			show_sidebar: true,
+		}
+	}
+}
+
+/// The Markdown preview.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PreviewConfig {
+	/// How Markdown files open.
+	pub open: PreviewOpen,
+	pub font_size: f32,
+	/// The editor and the preview beside it scroll together.
+	pub scroll_sync: bool,
+	/// Load images from the web without asking.
+	pub web_images: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewOpen {
+	/// Only the editor.
+	#[default]
+	Editor,
+	/// The editor with the preview beside it.
+	Side,
+	/// Only the preview.
+	Preview,
+}
+
+impl Default for PreviewConfig {
+	fn default() -> Self {
+		Self {
+			open: PreviewOpen::Editor,
+			font_size: 15.0,
+			scroll_sync: true,
+			web_images: false,
 		}
 	}
 }
@@ -226,6 +263,12 @@ fn validate(config: &Config) -> Result<(), String> {
 			editor.tab_width
 		));
 	}
+	if !(6.0..=72.0).contains(&config.preview.font_size) {
+		return Err(format!(
+			"preview.font_size must be between 6 and 72, not {}",
+			config.preview.font_size
+		));
+	}
 	for (name, server) in &config.lsp {
 		if server.command.is_empty() {
 			return Err(format!("lsp.{name}.command must name a program"));
@@ -310,6 +353,15 @@ pub const TEMPLATE: &str = r#"# Rubric configuration.
 # soft_wrap = false
 # show_sidebar = true
 
+# The Markdown preview. open = "editor", "side" or "preview" decides how
+# Markdown files open. Images from the web are only loaded when allowed here
+# or with the button in the preview.
+[preview]
+# open = "editor"
+# font_size = 15
+# scroll_sync = true
+# web_images = false
+
 # Language servers start only when listed here (or in a trusted profile).
 # [lsp.typescript]
 # command = ["typescript-language-server", "--stdio"]
@@ -386,6 +438,12 @@ languages = ["typescript", "tsx", "javascript"]
 
 		let err = parse("[editor]\ntab_width = 0\n", Path::new("c.toml")).unwrap_err();
 		assert!(err.message.contains("tab_width"));
+
+		let err = parse("[preview]\nopen = \"half\"\n", Path::new("c.toml")).unwrap_err();
+		assert_eq!(err.line, Some(2));
+		assert!(err.message.contains("side"), "{}", err.message);
+		let err = parse("[preview]\nfont_size = 2\n", Path::new("c.toml")).unwrap_err();
+		assert!(err.message.contains("preview.font_size"));
 
 		let err = parse("[ai]\nenabled = true\n", Path::new("c.toml")).unwrap_err();
 		assert!(err.message.contains("ai.endpoint"));

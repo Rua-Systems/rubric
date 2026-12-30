@@ -168,6 +168,28 @@ fn saving_keeps_bom_crlf_and_missing_final_newline(cx: &mut TestAppContext) {
 	);
 }
 
+/// Explorer's menu passes folders this way (`tools/explorer-menu.ps1`).
+#[gpui_kit::test]
+fn a_folder_path_ending_in_a_dot_is_the_folder(cx: &mut TestAppContext) {
+	let dir = tempfile::tempdir().unwrap();
+	let folder = dir.path().join("iş klasörü");
+	std::fs::create_dir(&folder).unwrap();
+	let s = open(cx, Some(&folder.join(".")), defaults());
+	let root = cx.update(|cx| s.workspace.read(cx).root(cx)).unwrap();
+	assert_eq!(root, Location::local(&folder));
+}
+
+/// A drive's own path ends with a backslash, so the menu passes `D:\\.`.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_drive_path_ending_in_a_dot_is_the_drive(cx: &mut TestAppContext) {
+	let drive = std::env::var("SystemDrive").unwrap();
+	let path = PathBuf::from(format!("{drive}\\\\."));
+	let s = open(cx, Some(&path), defaults());
+	let root = cx.update(|cx| s.workspace.read(cx).root(cx)).unwrap();
+	assert_eq!(root, Location::local(Path::new(&format!("{drive}\\"))));
+}
+
 #[gpui_kit::test]
 fn binary_files_are_not_opened(cx: &mut TestAppContext) {
 	let dir = tempfile::tempdir().unwrap();

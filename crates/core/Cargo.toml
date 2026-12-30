@@ -8,17 +8,26 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64 = "0.22.1"
 dirs = "6"
 encoding_rs = "0.8.44"
 globset = "0.4.22"
 ignore = "0.4.35"
 log = "0.4.35"
 lsp-types.workspace = true
+markdown.workspace = true
+mermaid-rs-renderer.workspace = true
 parking_lot = "0.12.5"
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+ratex-types.workspace = true
 regex = "1.13.2"
 # HTTP for AI completion. rustls with the ring backend (as russh), and the
 # operating system's certificate store.
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-native-roots"] }
+# The XML parser `usvg` uses, to check SVG images before drawing them.
+roxmltree = "0.21.3"
 russh.workspace = true
 russh-sftp.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }

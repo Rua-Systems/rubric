@@ -28,6 +28,21 @@ The tests drive the same views in headless windows.
 - [x] Brackets next to the cursor are framed; the current line is highlighted.
 - [ ] Save As shows the native save dialog.
 
+## Markdown preview
+
+Tested only in headless windows; nobody has looked at it yet.
+
+- [ ] **first** Open `README.md`, press Ctrl+K V and Ctrl+Shift+V: headings, tables, code colors and spacing look right, and the buttons at the end of the tab bar show the mode.
+- [ ] **first** Formulas are sharp and sit on the text line, and Mermaid diagrams (flowchart, sequence, pie) are readable on the dark background.
+- [ ] Scroll each side of a long file with the mouse wheel: the other side follows without jumping. Drag the divider.
+- [ ] Copy text selected in the preview, and use a code block's copy button.
+- [ ] A web link opens in the browser. "Load images" loads images from the web.
+- [ ] A document with images on an SSH host shows them.
+
+## Explorer menu
+
+- [ ] **first** Run `tools\explorer-menu.ps1`, then use "Open with Rubric" on a folder, in the empty space of a folder, on a drive and on a `.md` file. `-Remove` takes the entries away.
+
 ## SSH
 
 - [ ] "Connect to Host" (File menu or palette) lists the aliases from `~/.ssh/config`, and typing `user@host:port` offers to connect to it.

@@ -11,6 +11,7 @@ pub mod fuzzy;
 pub mod language;
 pub mod location;
 pub mod lsp;
+pub mod markdown;
 pub mod profile;
 pub mod recovery;
 pub mod runtime;
