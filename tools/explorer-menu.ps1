@@ -60,6 +60,10 @@ public static extern void SHChangeNotify(int eventId, uint flags, System.IntPtr 
 	[RubricMenu.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 }
 
+if (Test-Path -Path (Join-Path $InstallDir 'unins*.exe')) {
+	throw "$InstallDir belongs to the installer, which adds the menu itself. Uninstall Rubric in Windows Settings first."
+}
+
 if ($Remove) {
 	foreach ($key in @($folderKeys) + @($fileKeys) + $progId) {
 		$path = Join-Path $Classes $key

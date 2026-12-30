@@ -1,8 +1,8 @@
 """Draws the Rubric icon and writes rubric.ico and rubric.png.
 
-The design: a dark rounded square (the editor), a red bar (a rubric is a
-heading written in red ink) and three lines of text. Pure Python, no
-image libraries. Run: python tools/make_icon.py
+The design: the RUA star in white on a dark rounded square. Every size is
+drawn on its own, so the gaps in the star stay sharp. Pure Python, no image
+libraries. Run: python tools/make_icon.py
 """
 import struct
 import zlib
@@ -10,30 +10,54 @@ from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "crates" / "app" / "assets" / "icon"
 
-# Shapes in a 256 unit square: (x0, y0, x1, y1, radius, rgb).
-SHAPES = [
-    (16, 16, 240, 240, 52, (0x1E, 0x21, 0x27)),
-    (54, 58, 80, 198, 9, (0xD9, 0x47, 0x3F)),
-    (100, 72, 206, 96, 12, (0xE6, 0xE8, 0xEC)),
-    (100, 116, 176, 140, 12, (0x8E, 0x96, 0xA4)),
-    (100, 160, 192, 184, 12, (0xE6, 0xE8, 0xEC)),
+DARK = (0x11, 0x11, 0x14)
+WHITE = (0xFF, 0xFF, 0xFF)
+# The star of the RUA logo, 64 units wide and 60.86 high.
+STAR_WIDTH = 64
+STAR_CENTER = (32, 32)
+STAR = [
+    [(32.00, 1.57), (40.76, 19.92), (39.63, 29.53), (28.62, 8.66)],
+    [(27.38, 11.25), (22.81, 20.84), (35.51, 26.68)],
+    [(64.00, 24.82), (49.25, 38.81), (39.76, 40.71), (56.21, 23.79)],
+    [(53.36, 23.41), (42.83, 22.03), (41.20, 35.91)],
+    [(51.78, 62.43), (33.90, 52.73), (29.17, 44.29), (50.35, 54.71)],
+    [(49.82, 51.88), (47.89, 41.44), (34.18, 44.18)],
+    [(12.22, 62.43), (15.93, 42.44), (22.49, 35.33), (19.13, 58.69)],
+    [(21.66, 57.31), (30.99, 52.25), (24.14, 40.05)],
+    [(0.00, 24.82), (20.16, 22.16), (28.95, 26.20), (5.70, 30.22)],
+    [(7.79, 32.20), (15.49, 39.51), (24.97, 29.24)],
 ]
 SAMPLES = 4
 
 
-def inside(x, y, shape):
-    x0, y0, x1, y1, r, _ = shape
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    hw, hh = (x1 - x0) / 2, (y1 - y0) / 2
-    dx = max(abs(x - cx) - (hw - r), 0)
-    dy = max(abs(y - cy) - (hh - r), 0)
-    if abs(x - cx) > hw or abs(y - cy) > hh:
+def in_square(x, y, margin, radius):
+    """Whether a point is in the rounded square, in units of 1/256."""
+    half = 128 - margin
+    dx, dy = abs(x - 128), abs(y - 128)
+    if dx > half or dy > half:
         return False
-    return dx * dx + dy * dy <= r * r
+    dx = max(dx - (half - radius), 0)
+    dy = max(dy - (half - radius), 0)
+    return dx * dx + dy * dy <= radius * radius
+
+
+def in_star(x, y, width):
+    x = (x - 128) * STAR_WIDTH / width + STAR_CENTER[0]
+    y = (y - 128) * STAR_WIDTH / width + STAR_CENTER[1]
+    for points in STAR:
+        hit = False
+        for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]):
+            if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+                hit = not hit
+        if hit:
+            return True
+    return False
 
 
 def render(size):
     scale = 256 / size
+    # Small icons use the whole square, or the star would be a blot.
+    margin, radius, star = (0, 52, 224) if size <= 32 else (12, 52, 180)
     rows = []
     for py in range(size):
         row = bytearray()
@@ -44,9 +68,8 @@ def render(size):
                     x = (px + (sx + 0.5) / SAMPLES) * scale
                     y = (py + (sy + 0.5) / SAMPLES) * scale
                     color = None
-                    for shape in SHAPES:
-                        if inside(x, y, shape):
-                            color = shape[5]
+                    if in_square(x, y, margin, radius):
+                        color = WHITE if in_star(x, y, star) else DARK
                     if color is not None:
                         acc[0] += color[0]
                         acc[1] += color[1]

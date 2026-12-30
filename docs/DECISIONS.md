@@ -77,7 +77,7 @@ Choices that the build prompt did not cover, newest last. Each entry: what was c
 
 ## Phase 6
 
-- **Icon.** A dark rounded square with a red bar (a rubric is a heading in red ink) and three lines of text, drawn by `tools/make_icon.py` without image libraries. `crates/app/build.rs` embeds it as resource 1 on Windows, where GPUI loads the window icon from.
+- **Icon.** The RUA star in white on a dark rounded square (it replaced a red bar with lines of text), drawn by `tools/make_icon.py` without image libraries. `crates/app/build.rs` embeds it as resource 1 on Windows, where GPUI loads the window icon from.
 - **Linux check.** A throwaway Debian 12 container ran fmt, clippy, the tests and a release build. The package list in the README is the one that container needed.
 - **Start time.** Measured as the time until the window exists (`MainWindowHandle`), five runs each. The first start of a newly built executable takes 2 to 4 seconds because Windows scans the new file; a fresh copy of the same file showed the same delay once and not again.
 
@@ -108,3 +108,13 @@ The release build was driven in its real window with synthetic input (Win32 mess
 - **Web images are off by default**, to keep the promise that an empty config opens no network connection, and because an image can tell its server who reads the document. The button allows them for one preview until it is closed.
 - **`.mdx` is read as plain Markdown.** Its components are shown as text. Emoji shortcodes (`:smile:`) stay text too.
 - **Explorer's menu is a script** (`tools/explorer-menu.ps1`), since there is no installer. It works on a copy of the program, so a rebuild or `cargo clean` does not break the menu. Folder paths are passed as `"%V\."`: a drive's path ends with a backslash, which would escape the closing quote. An entry in the first level of the Windows 11 menu needs a signed package and was left out.
+
+## Windows installer
+
+- **Inno Setup, for the current user.** One file, English and Turkish, no administrator rights. `installer/rubric.iss` describes it and `tools/build-installer.ps1` builds it.
+- **The C runtime is linked in** (`.cargo/config.toml`). Without that, Rubric does not start on a Windows that lacks the Visual C++ Redistributable.
+- **The version** comes from `Cargo.toml` through the resource in the executable, so it is written in one place.
+- **Same folder and registry keys as `tools/explorer-menu.ps1`,** so the installer takes over what the script set up. The script refuses to touch an installed copy.
+- **Licenses.** The build collects the license texts of every crate in the program into `THIRD-PARTY-LICENSES.txt`, since most of them must accompany a binary.
+- **No builder paths.** The build shortens source paths in the program, which would show the Windows user name of whoever built it, and warns if any is left.
+- **Not signed.** A certificate costs money every year; SmartScreen warns until then.

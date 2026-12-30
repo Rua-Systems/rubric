@@ -13,6 +13,16 @@ With an empty config Rubric starts no language server, opens no network connecti
 
 "Rubric" is a working name. The display name lives in one constant, `APP_NAME` in `crates/core/src/lib.rs`.
 
+## Install on Windows
+
+Download `rubric-<version>-windows-x64-setup.exe` from the [releases page](https://github.com/Rua-Systems/rubric/releases) and run it. It installs for your user only and needs no administrator rights. It can add "Open with Rubric" to the right-click menu of folders, drives and Markdown files. Running a newer installer updates Rubric, and Windows Settings uninstalls it; your config stays.
+
+The installer is not signed, so Windows SmartScreen may warn about an unknown publisher: choose "More info", then "Run anyway". With Smart App Control on, Windows blocks it.
+
+On Windows 11 the right-click entry is under "Show more options"; Shift+right-click opens that menu directly. To open Markdown files in Rubric with a double click, right-click one, choose Open with, Choose another app, Rubric, Always. Windows lets only the user set that.
+
+There is no package for Linux yet; build it from source.
+
 ## Build
 
 You need Rust (stable, with `rustfmt` and `clippy`) and a C/C++ toolchain.
@@ -25,6 +35,12 @@ cargo build --release
 ```
 
 The program is `target/release/rubric` (`rubric.exe` on Windows). On Windows it carries its icon and opens no console window.
+
+The Windows installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and PowerShell 7. It ends up in `target\installer`:
+
+```powershell
+pwsh -File tools\build-installer.ps1
+```
 
 Tests:
 
@@ -44,17 +60,13 @@ rubric path/to/file.rs # one file
 
 You can also open files and folders from the File menu or by dragging them onto the window.
 
-### Right-click menu on Windows
+### Right-click menu without the installer
 
-After a release build, this adds "Open with Rubric" ("Rubric ile aç" on a Turkish Windows) to folders, to the empty space in a folder, to drives and to Markdown files:
+For a build of your own, this copies the release build to `%LOCALAPPDATA%\Programs\Rubric` and adds the same right-click entries. `-Remove` takes everything out again.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\explorer-menu.ps1
 ```
-
-It needs no administrator rights. It copies the program to `%LOCALAPPDATA%\Programs\Rubric` and writes only to the current user's registry. Run it again after a new build to update the copy, with Rubric closed. `-Remove` takes everything out again.
-
-On Windows 11 the entry is under "Show more options"; Shift+right-click opens that menu directly. To open Markdown files in Rubric with a double click, right-click one, choose Open with, Choose another app, Rubric, Always. Windows lets only the user set that.
 
 ### Keys
 

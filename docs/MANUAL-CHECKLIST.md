@@ -39,9 +39,10 @@ Tested only in headless windows; nobody has looked at it yet.
 - [ ] A web link opens in the browser. "Load images" loads images from the web.
 - [ ] A document with images on an SSH host shows them.
 
-## Explorer menu
+## Installer and Explorer menu
 
-- [ ] **first** Run `tools\explorer-menu.ps1`, then use "Open with Rubric" on a folder, in the empty space of a folder, on a drive and on a `.md` file. `-Remove` takes the entries away.
+- [ ] **first** Run the installer on a Windows without Visual Studio or the Visual C++ Redistributable. Rubric starts, and Windows Settings uninstalls it.
+- [ ] **first** After installing, use "Open with Rubric" on a folder, in the empty space of a folder, on a drive and on a `.md` file. Uninstalling takes the entries away.
 
 ## SSH
 
@@ -74,7 +75,7 @@ Tested only in headless windows; nobody has looked at it yet.
 
 The release build was driven in its window with synthetic input (see the note at the top), and the bugs found were fixed; the details are in `docs/DECISIONS.md` under "Window test pass". A person has still not used it with a physical keyboard and mouse.
 
-- [ ] **first** Start `target\release\rubric.exe` from Explorer: no console window opens, the window and the taskbar show the Rubric icon (a dark square with a red bar and three lines).
+- [ ] **first** Start `target\release\rubric.exe` from Explorer: no console window opens, the window and the taskbar show the Rubric icon (a white star on a dark square).
 - [ ] **first** Go through the "Editor window" items above with the release build.
 - [ ] On a real Linux desktop (X11 and Wayland), build with `cargo build --release` and start it. Only a container build and the headless tests ran on Linux (all passed); no Linux window was opened.
 
